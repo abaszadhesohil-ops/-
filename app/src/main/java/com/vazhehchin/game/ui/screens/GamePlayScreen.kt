@@ -1,0 +1,972 @@
+package com.vazhehchin.game.ui.screens
+
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.R
+import com.example.ui.theme.*
+import com.vazhehchin.game.data.GameCatalogs
+import com.vazhehchin.game.domain.PersianNormalizer
+import com.vazhehchin.game.domain.WordEntry
+import com.vazhehchin.game.ui.LevelCompleteSummary
+import com.vazhehchin.game.ui.MainUiState
+import com.vazhehchin.game.ui.components.*
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+private data class WheelThemePalette(
+    val outerRing: Color,
+    val baseFill: Color,
+    val nodeBg: Color,
+    val nodeSelectedBg: Color,
+    val lineColor: Color,
+    val nodeBorder: Color,
+    val letterText: Color,
+)
+
+private fun wheelPaletteFor(themeId: String): WheelThemePalette = when (themeId) {
+    "wheel_emerald" -> WheelThemePalette(
+        outerRing = SageBright,
+        baseFill = Color(0xE018251F),
+        nodeBg = Color(0xFF283B31),
+        nodeSelectedBg = SageBright,
+        lineColor = SageBright,
+        nodeBorder = SagePrimary,
+        letterText = WarmIvory,
+    )
+    "wheel_amber" -> WheelThemePalette(
+        outerRing = AmberGlow,
+        baseFill = Color(0xE02A1B11),
+        nodeBg = Color(0xFF422A19),
+        nodeSelectedBg = AmberGlow,
+        lineColor = AmberGlow,
+        nodeBorder = GoldPrimary,
+        letterText = WarmIvory,
+    )
+    "wheel_turquoise" -> WheelThemePalette(
+        outerRing = TurquoiseMist,
+        baseFill = Color(0xE0152325),
+        nodeBg = Color(0xFF21383B),
+        nodeSelectedBg = TurquoiseMist,
+        lineColor = TurquoiseMist,
+        nodeBorder = GoldPrimary,
+        letterText = WarmIvory,
+    )
+    "wheel_royal" -> WheelThemePalette(
+        outerRing = GoldBright,
+        baseFill = Color(0xE8221720),
+        nodeBg = Color(0xFF392333),
+        nodeSelectedBg = GoldBright,
+        lineColor = GoldBright,
+        nodeBorder = GoldBright,
+        letterText = WarmIvory,
+    )
+    else -> WheelThemePalette(
+        outerRing = GoldPrimary,
+        baseFill = Color(0xE21B1612),
+        nodeBg = CharcoalCardHigh,
+        nodeSelectedBg = GoldPrimary,
+        lineColor = GoldBright,
+        nodeBorder = GoldPrimary.copy(alpha = 0.88f),
+        letterText = WarmIvory,
+    )
+}
+
+@Composable
+fun GamePlayScreen(
+    uiState: MainUiState,
+    onBack: () -> Unit,
+    onOpenShop: () -> Unit,
+    onOpenMap: () -> Unit,
+    onLetterStepFeedback: (Int) -> Unit,
+    onSubmitWord: (String) -> Unit,
+    onShuffle: () -> Unit,
+    onHintLetter: () -> Unit,
+    onHintWord: () -> Unit,
+    onHintPath: () -> Unit,
+    onNextLevel: (Int) -> Unit,
+    onClaimChestFromSummary: (Int) -> Unit,
+    onDismissSummary: () -> Unit,
+) {
+    val level = uiState.activeLevel
+    val prog = uiState.activeLevelProgress
+    val economy = GameCatalogs.economy
+    val reducedAnim = uiState.save.settings.reducedAnimations
+
+    if (level == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CharcoalDeep),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(color = GoldBright)
+        }
+        return
+    }
+
+    val foundCount = prog.foundTargetKeys.size
+    val totalCount = level.targetWords.size
+    val remaining = (totalCount - foundCount).coerceAtLeast(0)
+    val foundRatio = if (totalCount == 0) 0f else foundCount.toFloat() / totalCount
+    val zone = remember(level.id) { GameCatalogs.zoneForLevel(level.id) }
+    val fxColor = remember(uiState.save.equipped.wordEffectId) {
+        when (uiState.save.equipped.wordEffectId) {
+            "fx_emerald" -> SageBright
+            "fx_sunburst" -> AmberGlow
+            else -> GoldBright
+        }
+    }
+    val wheelPalette = remember(uiState.save.equipped.wheelThemeId) {
+        wheelPaletteFor(uiState.save.equipped.wheelThemeId)
+    }
+
+    // Local ultra-fast drag state (never recomposes root/header/word board!)
+    var localSelected by remember(level.id, uiState.wheelOrder) { mutableStateOf<List<Int>>(emptyList()) }
+    val previewWord by remember(localSelected, uiState.wheelOrder) {
+        derivedStateOf {
+            localSelected.mapNotNull { uiState.wheelOrder.getOrNull(it) }.joinToString("")
+        }
+    }
+
+    val shakeOffset = remember { Animatable(0f) }
+    LaunchedEffect(uiState.shakeNonce) {
+        if (uiState.shakeNonce > 0L && !reducedAnim) {
+            shakeOffset.snapTo(0f)
+            val seq = listOf(14f, -14f, 9f, -9f, 4f, 0f)
+            for (target in seq) {
+                shakeOffset.animateTo(target, tween(40))
+            }
+        }
+    }
+
+    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.62f) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .widthIn(max = 580.dp)
+                .align(Alignment.TopCenter),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // Top Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .testTag("game_back_button")
+                        .clip(CircleShape)
+                        .background(CharcoalCard.copy(alpha = 0.9f))
+                        .border(1.dp, BronzeBorder, CircleShape),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.cd_back),
+                        tint = GoldBright,
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "مرحله ${PersianNormalizer.toPersianDigits(level.id)}",
+                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 23.sp),
+                        color = GoldBright,
+                    )
+                    Text(
+                        text = "${zone.title} • ${level.difficulty}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WarmSand,
+                    )
+                }
+
+                CoinPill(coins = uiState.save.coins, onClick = onOpenShop)
+            }
+
+            // Progress & Bonus Row
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = CharcoalDeep.copy(alpha = 0.62f),
+                border = BorderStroke(1.dp, BronzeBorder.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "${PersianNormalizer.toPersianDigits(foundCount)}/${PersianNormalizer.toPersianDigits(totalCount)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = GoldBright,
+                    )
+                    LinearProgressIndicator(
+                        progress = { foundRatio },
+                        color = GoldBright,
+                        trackColor = CharcoalCardHigh,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(50)),
+                    )
+                    Text(
+                        text = "باقی‌مانده: ${PersianNormalizer.toPersianDigits(remaining)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = WarmIvory,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = WalnutDark.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.65f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = "کلمه مخفی",
+                                tint = GoldBright,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = PersianNormalizer.toPersianDigits(prog.foundBonusKeys.size),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = GoldBright,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Target Word Slots Board
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    items(level.targetWords, key = { it.key }) { entry ->
+                        val isFound = entry.key in prog.foundTargetKeys
+                        val revealedSet = prog.revealedLetters[entry.key] ?: emptySet()
+                        val justFound = isFound && uiState.lastWordFoundKey == entry.key
+                        WordSlotRow(
+                            entry = entry,
+                            isFound = isFound,
+                            revealedIndices = revealedSet,
+                            highlightColor = fxColor,
+                            pulse = justFound && !reducedAnim,
+                        )
+                    }
+                }
+            }
+
+            // Live Connected Word Preview Ribbon (GPU translation for zero-lag shake!)
+            Box(
+                modifier = Modifier
+                    .height(48.dp)
+                    .graphicsLayer { translationX = shakeOffset.value },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (previewWord.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = GoldPrimary,
+                        border = BorderStroke(1.5.dp, WarmIvory.copy(alpha = 0.78f)),
+                        shadowElevation = 4.dp,
+                    ) {
+                        Text(
+                            text = previewWord,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                            ),
+                            color = CharcoalDeep,
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "انگشت خود را روی حروف بکشید",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = WarmSand.copy(alpha = 0.85f),
+                    )
+                }
+            }
+
+            // Circular Interactive Letter Wheel — Strictly LTR coordinates so touch, Canvas lines, and visuals NEVER mirror!
+            LetterWheel(
+                letters = uiState.wheelOrder,
+                selectedIndices = localSelected,
+                guidedPathIndices = uiState.guidedPathIndices,
+                palette = wheelPalette,
+                reducedAnim = reducedAnim,
+                onSelectionChanged = { next ->
+                    if (next.size > localSelected.size) {
+                        onLetterStepFeedback(next.size - 1)
+                    }
+                    localSelected = next
+                },
+                onRelease = { builtIndices ->
+                    val builtWord = builtIndices.mapNotNull { uiState.wheelOrder.getOrNull(it) }.joinToString("")
+                    localSelected = emptyList()
+                    if (builtWord.isNotEmpty()) {
+                        onSubmitWord(builtWord)
+                    }
+                },
+                onCancelSelection = {
+                    localSelected = emptyList()
+                },
+                onShuffle = {
+                    localSelected = emptyList()
+                    onShuffle()
+                },
+                modifier = Modifier
+                    .size(268.dp)
+                    .padding(vertical = 4.dp),
+            )
+
+            // Action & Hint Bar (Clear Costs Shown Before Spending!)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HintChipButton(
+                    icon = Icons.Filled.TextFields,
+                    label = "یک حرف",
+                    cost = economy.hintRevealLetterCost,
+                    canAfford = uiState.save.coins >= economy.hintRevealLetterCost,
+                    onClick = onHintLetter,
+                    modifier = Modifier.weight(1f),
+                    testTag = "hint_letter_button",
+                )
+                HintChipButton(
+                    icon = Icons.Filled.Lightbulb,
+                    label = "یک کلمه",
+                    cost = economy.hintRevealWordCost,
+                    canAfford = uiState.save.coins >= economy.hintRevealWordCost,
+                    onClick = onHintWord,
+                    modifier = Modifier.weight(1f),
+                    testTag = "hint_word_button",
+                )
+                HintChipButton(
+                    icon = Icons.Filled.Route,
+                    label = "مسیر",
+                    cost = economy.hintShowPathCost,
+                    canAfford = uiState.save.coins >= economy.hintShowPathCost,
+                    onClick = onHintPath,
+                    modifier = Modifier.weight(1f),
+                    testTag = "hint_path_button",
+                )
+            }
+        }
+    }
+
+    // Level Complete Dialog
+    uiState.levelCompleteSummary?.let { summary ->
+        LevelCompleteDialog(
+            summary = summary,
+            onNextLevel = {
+                val next = summary.unlockedNextLevel
+                onDismissSummary()
+                if (next != null) onNextLevel(next) else onOpenMap()
+            },
+            onOpenMap = {
+                onDismissSummary()
+                onOpenMap()
+            },
+            onClaimChest = { milestone ->
+                onDismissSummary()
+                onClaimChestFromSummary(milestone)
+            },
+        )
+    }
+}
+
+@Composable
+private fun WordSlotRow(
+    entry: WordEntry,
+    isFound: Boolean,
+    revealedIndices: Set<Int>,
+    highlightColor: Color,
+    pulse: Boolean,
+) {
+    // Use proper Persian display characters (e.g., آب instead of اب) when lengths match!
+    val chars = remember(entry.key, entry.display) {
+        val disp = entry.display.trim()
+        if (disp.length == entry.key.length) disp.toList() else entry.key.toList()
+    }
+
+    val scale by animateFloatAsState(
+        targetValue = if (pulse) 1.06f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+        label = "word_slot_pulse",
+    )
+
+    val foundBrush = remember(highlightColor) {
+        Brush.verticalGradient(listOf(highlightColor.copy(alpha = 0.96f), GoldDeep))
+    }
+    val revealedBrush = remember {
+        Brush.verticalGradient(listOf(WalnutWarm, CharcoalCardHigh))
+    }
+    val emptyBrush = remember {
+        Brush.verticalGradient(listOf(CharcoalCard.copy(alpha = 0.92f), CharcoalDeep.copy(alpha = 0.92f)))
+    }
+    val tileShape = remember { RoundedCornerShape(11.dp) }
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        },
+    ) {
+        // Inside RTL Theme, Row places index 0 on the right, index 1 to its left (natural Persian order!)
+        chars.forEachIndexed { idx, ch ->
+            val showChar = isFound || idx in revealedIndices
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(tileShape)
+                    .background(
+                        when {
+                            isFound -> foundBrush
+                            idx in revealedIndices -> revealedBrush
+                            else -> emptyBrush
+                        }
+                    )
+                    .border(
+                        width = if (isFound) 1.5.dp else 1.1.dp,
+                        color = when {
+                            isFound -> WarmIvory.copy(alpha = 0.8f)
+                            idx in revealedIndices -> GoldPrimary
+                            else -> BronzeBorder.copy(alpha = 0.7f)
+                        },
+                        shape = tileShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (showChar) {
+                    Text(
+                        text = ch.toString(),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (isFound) CharcoalDeep else GoldBright,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HintChipButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    cost: Int,
+    canAfford: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (canAfford) CharcoalCard.copy(alpha = 0.94f) else CharcoalDeep.copy(alpha = 0.72f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (canAfford) GoldPrimary.copy(alpha = 0.82f) else LockedText.copy(alpha = 0.35f),
+        ),
+        modifier = modifier
+            .heightIn(min = 54.dp)
+            .testTag(testTag),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (canAfford) GoldBright else LockedText,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = if (canAfford) WarmIvory else LockedText,
+                    maxLines = 1,
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MonetizationOn,
+                    contentDescription = null,
+                    tint = if (canAfford) GoldPrimary else LockedText,
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    text = PersianNormalizer.toPersianDigits(cost),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (canAfford) GoldBright else LockedText,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LetterWheel(
+    letters: List<String>,
+    selectedIndices: List<Int>,
+    guidedPathIndices: List<Int>,
+    palette: WheelThemePalette,
+    reducedAnim: Boolean,
+    onSelectionChanged: (List<Int>) -> Unit,
+    onRelease: (List<Int>) -> Unit,
+    onCancelSelection: () -> Unit,
+    onShuffle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val currentOnChanged by rememberUpdatedState(onSelectionChanged)
+    val currentOnRelease by rememberUpdatedState(onRelease)
+    val currentOnCancel by rememberUpdatedState(onCancelSelection)
+
+    // Stored as State object and read ONLY inside Canvas draw lambda to avoid recomposing nodes on drag!
+    val dragFingerState = remember { mutableStateOf<Offset?>(null) }
+
+    val guideAlphaState = if (guidedPathIndices.isNotEmpty() && !reducedAnim) {
+        val inf = rememberInfiniteTransition(label = "guide_pulse")
+        inf.animateFloat(
+            initialValue = 0.4f,
+            targetValue = 0.95f,
+            animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+            label = "guide_alpha",
+        )
+    } else {
+        rememberUpdatedState(0.88f)
+    }
+
+    val density = LocalDensity.current
+
+    // CRITICAL FIX: Force LTR layout direction inside the circular wheel so
+    // Modifier.absoluteOffset, Canvas draw coordinates, and pointerInput touch coordinates
+    // are 100% mathematically identical on RTL Persian devices!
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BoxWithConstraints(
+            modifier = modifier,
+            contentAlignment = Alignment.Center,
+        ) {
+            val sizePx = with(density) { minOf(maxWidth, maxHeight).toPx() }
+            val center = remember(sizePx) { Offset(sizePx / 2f, sizePx / 2f) }
+            val ringRadius = remember(sizePx) { sizePx * 0.352f }
+            val nodeRadiusPx = remember(sizePx, letters.size) {
+                val base = if (letters.size >= 6) sizePx * 0.11f else sizePx * 0.122f
+                base.coerceIn(38f, 92f)
+            }
+            val nodeSizeDp = remember(nodeRadiusPx, density) { with(density) { (nodeRadiusPx * 2f).toDp() } }
+
+            val positions = remember(letters.size, sizePx, ringRadius) {
+                if (letters.isEmpty()) emptyList()
+                else List(letters.size) { i ->
+                    val angle = -PI / 2.0 + (2.0 * PI * i / letters.size)
+                    Offset(
+                        x = center.x + (cos(angle) * ringRadius).toFloat(),
+                        y = center.y + (sin(angle) * ringRadius).toFloat(),
+                    )
+                }
+            }
+            val currentPositions by rememberUpdatedState(positions)
+            val currentSelected by rememberUpdatedState(selectedIndices)
+
+            // Wheel Surface + Multi-touch-safe Drag Gesture Handler
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(palette.baseFill)
+                    .border(2.5.dp, palette.outerRing.copy(alpha = 0.82f), CircleShape)
+                    .testTag("letter_wheel")
+                    .pointerInput(letters.size, sizePx) {
+                        fun hitNode(pos: Offset): Int {
+                            val pts = currentPositions
+                            val hitR = nodeRadiusPx * 1.24f
+                            var best = -1
+                            var bestDist = Float.MAX_VALUE
+                            for (i in pts.indices) {
+                                val d = (pos - pts[i]).getDistance()
+                                if (d <= hitR && d < bestDist) {
+                                    best = i
+                                    bestDist = d
+                                }
+                            }
+                            return best
+                        }
+
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val activeId: PointerId = down.id
+                            val startIdx = hitNode(down.position)
+                            if (startIdx == -1) {
+                                return@awaitEachGesture
+                            }
+                            down.consume()
+                            val path = mutableListOf(startIdx)
+                            dragFingerState.value = down.position
+                            currentOnChanged(path.toList())
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == activeId } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        dragFingerState.value = null
+                                        currentOnRelease(path.toList())
+                                        break
+                                    }
+                                    change.consume()
+                                    dragFingerState.value = change.position
+                                    val idx = hitNode(change.position)
+                                    if (idx != -1) {
+                                        if (path.size >= 2 && path[path.size - 2] == idx) {
+                                            // Drag back to previous letter cancels last selection
+                                            path.removeAt(path.lastIndex)
+                                            currentOnChanged(path.toList())
+                                        } else if (idx !in path) {
+                                            path.add(idx)
+                                            currentOnChanged(path.toList())
+                                        }
+                                    }
+                                }
+                            } catch (_: Throwable) {
+                                dragFingerState.value = null
+                                currentOnCancel()
+                            }
+                        }
+                    },
+            ) {
+                // Pre-allocated strokes/effects for zero GC inside draw loop
+                val ringStroke = remember(density) { Stroke(width = with(density) { 2.dp.toPx() }) }
+                val guideDash = remember { PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f) }
+
+                // Isolated Draw-Only Canvas — dragging NEVER recomposes the node composables!
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        color = palette.outerRing.copy(alpha = 0.22f),
+                        radius = ringRadius,
+                        center = center,
+                        style = ringStroke,
+                    )
+
+                    if (guidedPathIndices.size >= 2) {
+                        val aVal = guideAlphaState.value
+                        val strokePx = 7.dp.toPx()
+                        for (i in 0 until guidedPathIndices.lastIndex) {
+                            val a = positions.getOrNull(guidedPathIndices[i]) ?: continue
+                            val b = positions.getOrNull(guidedPathIndices[i + 1]) ?: continue
+                            drawLine(
+                                color = AmberGlow.copy(alpha = aVal),
+                                start = a,
+                                end = b,
+                                strokeWidth = strokePx,
+                                cap = StrokeCap.Round,
+                                pathEffect = guideDash,
+                            )
+                        }
+                    }
+
+                    val sel = currentSelected
+                    if (sel.isNotEmpty()) {
+                        val lineW = 9.dp.toPx()
+                        for (i in 0 until sel.lastIndex) {
+                            val a = positions.getOrNull(sel[i]) ?: continue
+                            val b = positions.getOrNull(sel[i + 1]) ?: continue
+                            drawLine(
+                                color = palette.lineColor,
+                                start = a,
+                                end = b,
+                                strokeWidth = lineW,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                        val lastPos = positions.getOrNull(sel.last())
+                        val finger = dragFingerState.value
+                        if (lastPos != null && finger != null) {
+                            drawLine(
+                                color = palette.lineColor.copy(alpha = 0.72f),
+                                start = lastPos,
+                                end = finger,
+                                strokeWidth = 7.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                }
+
+                // Letter Nodes placed with absoluteOffset (100% aligned with Canvas & pointerInput!)
+                letters.forEachIndexed { idx, letter ->
+                    val pos = positions.getOrNull(idx) ?: return@forEachIndexed
+                    val isSelected = idx in selectedIndices
+                    val guideOrder = guidedPathIndices.indexOf(idx)
+                    val isGuided = guideOrder >= 0
+
+                    val offsetXDp = remember(pos.x, nodeRadiusPx, density) {
+                        with(density) { (pos.x - nodeRadiusPx).toDp() }
+                    }
+                    val offsetYDp = remember(pos.y, nodeRadiusPx, density) {
+                        with(density) { (pos.y - nodeRadiusPx).toDp() }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .absoluteOffset(x = offsetXDp, y = offsetYDp)
+                            .size(nodeSizeDp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) palette.nodeSelectedBg else palette.nodeBg)
+                            .border(
+                                width = if (isSelected || isGuided) 2.5.dp else 1.6.dp,
+                                color = when {
+                                    isSelected -> WarmIvory
+                                    isGuided -> AmberGlow
+                                    else -> palette.nodeBorder
+                                },
+                                shape = CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = letter,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = if (letters.size >= 6) 22.sp else 25.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = if (isSelected) CharcoalDeep else palette.letterText,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (isGuided && !isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .absoluteOffset(x = (-2).dp, y = 2.dp)
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(AmberGlow),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = PersianNormalizer.toPersianDigits(guideOrder + 1),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = CharcoalDeep,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Center Shuffle Button
+                Surface(
+                    onClick = onShuffle,
+                    shape = CircleShape,
+                    color = WalnutWarm.copy(alpha = 0.96f),
+                    border = BorderStroke(1.6.dp, GoldPrimary.copy(alpha = 0.92f)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(50.dp)
+                        .testTag("shuffle_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Shuffle,
+                            contentDescription = stringResource(R.string.cd_shuffle),
+                            tint = GoldBright,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LevelCompleteDialog(
+    summary: LevelCompleteSummary,
+    onNextLevel: () -> Unit,
+    onOpenMap: () -> Unit,
+    onClaimChest: (Int) -> Unit,
+) {
+    Dialog(onDismissRequest = onOpenMap) {
+        LuxuryCard(
+            modifier = Modifier.fillMaxWidth(),
+            borderColor = GoldBright,
+            backgroundColor = CharcoalSurface.copy(alpha = 0.98f),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "آفرین! مرحله ${PersianNormalizer.toPersianDigits(summary.levelId)} تکمیل شد",
+                    style = MaterialTheme.typography.headlineLarge.copy(fontSize = 23.sp),
+                    color = GoldBright,
+                    textAlign = TextAlign.Center,
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (s in 1..3) {
+                        Icon(
+                            imageVector = if (s <= summary.stars) Icons.Filled.Star else Icons.Filled.StarOutline,
+                            contentDescription = null,
+                            tint = if (s <= summary.stars) GoldBright else LockedText,
+                            modifier = Modifier.size(40.dp),
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = WalnutDark,
+                    border = BorderStroke(1.dp, GoldPrimary),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.MonetizationOn,
+                            contentDescription = null,
+                            tint = GoldBright,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            text = if (summary.coinsEarned > 0) {
+                                "+${PersianNormalizer.toPersianDigits(summary.coinsEarned)} سکه پاداش"
+                            } else {
+                                "مرحله قبلاً پاداش گرفته است"
+                            },
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = WarmIvory,
+                        )
+                    }
+                }
+
+                summary.unlockedNewZone?.let { newZone ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SageDark,
+                        border = BorderStroke(1.dp, SageBright),
+                    ) {
+                        Text(
+                            text = "منطقه جدید آزاد شد: ${newZone.title}!",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = SageBright,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
+                summary.newlyClaimableChest?.let { chest ->
+                    WalnutButton3D(
+                        text = "باز کردن ${chest.title}",
+                        onClick = { onClaimChest(chest.levelMilestone) },
+                        icon = Icons.Filled.Inventory2,
+                        highlightBorder = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                GoldButton3D(
+                    text = if (summary.unlockedNextLevel != null) {
+                        "مرحله بعد (${PersianNormalizer.toPersianDigits(summary.unlockedNextLevel)})"
+                    } else {
+                        "بازگشت به نقشه"
+                    },
+                    onClick = onNextLevel,
+                    icon = Icons.Filled.PlayArrow,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "next_level_button",
+                )
+
+                TextButton(onClick = onOpenMap) {
+                    Text(
+                        text = "مشاهده نقشه مراحل",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = WarmSand,
+                    )
+                }
+            }
+        }
+    }
+}

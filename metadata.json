@@ -1,0 +1,6 @@
+{
+  "name": "واژه‌چین",
+  "description": "بازی کلمه‌ای فارسی آفلاین با ۱۵۰ مرحله واقعی، ۵ منطقه فانتزی، سیستم سکه، راهنمایی، مأموریت‌ها، دستاوردها و فروشگاه تزئینی.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">واژه‌چین</string>
+    <string name="app_subtitle">افسانهٔ کلمات فارسی</string>
+    <string name="btn_start_game">شروع بازی</string>
+    <string name="btn_continue_level">ادامه مرحله %1$s</string>
+    <string name="nav_map">نقشه مراحل</string>
+    <string name="nav_daily">جوایز روزانه</string>
+    <string name="nav_missions">مأموریت‌ها</string>
+    <string name="nav_achievements">دستاوردها</string>
+    <string name="nav_shop">فروشگاه</string>
+    <string name="nav_profile">پروفایل</string>
+    <string name="nav_settings">تنظیمات</string>
+    <string name="cd_back">بازگشت</string>
+    <string name="cd_coins">سکه</string>
+    <string name="cd_shuffle">جابه‌جایی حروف</string>
+    <string name="cd_hint_letter">نمایش یک حرف</string>
+    <string name="cd_hint_word">آشکارسازی یک کلمه</string>
+    <string name="cd_hint_path">راهنمایی انتخاب حروف</string>
+    <string name="cd_logo">نشان بازی واژه‌چین</string>
+    <string name="cd_chest">صندوق گنج</string>
+    <string name="cd_background">منظره فانتزی</string>
+    <string name="version_label">نسخه ۱.۰.۰</string>
+</resources>

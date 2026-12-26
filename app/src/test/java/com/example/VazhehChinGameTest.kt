@@ -1,0 +1,161 @@
+package com.example
+
+import com.vazhehchin.game.data.GameCatalogs
+import com.vazhehchin.game.domain.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class VazhehChinGameTest {
+
+    private val sampleLevel = GameLevel(
+        id = 1,
+        zoneIndex = 0,
+        difficulty = "آسان",
+        letters = listOf("ا", "ب", "ر", "ا"),
+        targetWords = listOf(
+            WordEntry("ابر", "ابر"),
+            WordEntry("بار", "بار"),
+            WordEntry("اب", "آب"),
+        ),
+        bonusWords = listOf(
+            WordEntry("بر", "بر"),
+            WordEntry("رب", "رب"),
+        ),
+    )
+
+    private val sampleDict = setOf("ابر", "بار", "اب", "بر", "رب", "اراب", "کتاب")
+
+    @Test
+    fun `persian normalizer unifies arabic variants zwnj and diacritics`() {
+        assertEquals("کیک", PersianNormalizer.normalize("ك\u200Cيک"))
+        assertEquals("کتاب", PersianNormalizer.normalize("كِتابِ"))
+        assertEquals("اب", PersianNormalizer.normalize("آب"))
+        assertEquals("۱۲۳۴۵۶۷۸۹۰", PersianNormalizer.toPersianDigits("1234567890"))
+    }
+
+    @Test
+    fun `multiset builder enforces letter counts`() {
+        assertTrue(PersianNormalizer.canBuildFromLetters("بار", listOf("ا", "ب", "ر")))
+        assertFalse(PersianNormalizer.canBuildFromLetters("باب", listOf("ا", "ب", "ر")))
+        assertTrue(PersianNormalizer.canBuildFromLetters("باب", listOf("ا", "ب", "ب")))
+    }
+
+    @Test
+    fun `findLetterPath returns valid non-repeating indices`() {
+        val path = PersianNormalizer.findLetterPath("بار", listOf("ا", "ب", "ر", "ا"))
+        assertNotNull(path)
+        assertEquals(3, path!!.size)
+        assertEquals(path.size, path.toSet().size)
+        val spelled = path.joinToString("") { listOf("ا", "ب", "ر", "ا")[it] }
+        assertEquals("بار", PersianNormalizer.normalize(spelled))
+    }
+
+    @Test
+    fun `level completion unlocks next level awards coins once and calculates stars`() {
+        var state = GameSaveState(coins = 100)
+        assertTrue(GameRules.isLevelUnlocked(state, 1))
+        assertFalse(GameRules.isLevelUnlocked(state, 2))
+
+        val r1 = GameRules.evaluateWord(state, sampleLevel, "ابر", sampleDict)
+        state = r1.first
+        assertTrue(r1.second is WordSubmitOutcome.TargetFound)
+
+        // Duplicate submission yields AlreadyFound and zero extra coins
+        val dup = GameRules.evaluateWord(state, sampleLevel, "ابر", sampleDict)
+        assertTrue(dup.second is WordSubmitOutcome.AlreadyFound)
+        assertEquals(100, dup.first.coins)
+
+        val r2 = GameRules.evaluateWord(state, sampleLevel, "بار", sampleDict)
+        state = r2.first
+
+        // Final target completes level 1 with 3 stars (0 hints), matching both 'اب' and 'آب'
+        val r3 = GameRules.evaluateWord(state, sampleLevel, "اب", sampleDict)
+        state = r3.first
+        val outcome3 = r3.second as WordSubmitOutcome.TargetFound
+        assertTrue(outcome3.levelJustCompleted)
+        assertEquals("آب", outcome3.word.display)
+        assertEquals(3, outcome3.starsEarned)
+        assertEquals(GameCatalogs.economy.levelCompleteCoins + GameCatalogs.economy.perfectThreeStarBonusCoins, outcome3.coinsAwarded)
+        assertEquals(2, outcome3.unlockedLevelId)
+        assertTrue(GameRules.isLevelUnlocked(state, 2))
+        assertEquals(130, state.coins)
+    }
+
+    @Test
+    fun `bonus word rewarded only once and invalid words rejected`() {
+        val initial = GameSaveState(coins = 100)
+        val invalid = GameRules.evaluateWord(initial, sampleLevel, "کتاب", sampleDict)
+        assertTrue(invalid.second is WordSubmitOutcome.InvalidWord)
+        assertEquals(100, invalid.first.coins)
+
+        val bonus1 = GameRules.evaluateWord(initial, sampleLevel, "بر", sampleDict)
+        assertTrue(bonus1.second is WordSubmitOutcome.BonusFound)
+        assertEquals(105, bonus1.first.coins)
+
+        val bonusDup = GameRules.evaluateWord(bonus1.first, sampleLevel, "بر", sampleDict)
+        assertTrue(bonusDup.second is WordSubmitOutcome.AlreadyFound)
+        assertEquals(105, bonusDup.first.coins)
+    }
+
+    @Test
+    fun `coins cannot go negative and daily reward prevents double claim`() {
+        val poor = GameSaveState(coins = 20)
+        val spendFail = GameRules.spendCoins(poor, 30)
+        assertTrue(spendFail is EconomyResult.Failure)
+
+        val day1 = GameRules.claimDailyReward(GameSaveState(coins = 100, highestUnlockedLevel = 12), todayEpochDay = 1000L)
+        assertTrue(day1 is EconomyResult.Success)
+        val afterDay1 = (day1 as EconomyResult.Success).newState
+        assertEquals(125, afterDay1.coins)
+        assertFalse(GameRules.canClaimDaily(afterDay1, 1000L))
+        assertTrue(GameRules.claimDailyReward(afterDay1, 1000L) is EconomyResult.Failure)
+
+        // Missing days resets streak to day 1 without deleting level progress!
+        assertTrue(GameRules.canClaimDaily(afterDay1, 1010L))
+        assertEquals(1, GameRules.nextDailyDayNumber(afterDay1, 1010L))
+        assertEquals(12, afterDay1.highestUnlockedLevel)
+    }
+
+    @Test
+    fun `star calculation honors hints used`() {
+        assertEquals(3, GameRules.calculateStars(0))
+        assertEquals(2, GameRules.calculateStars(1))
+        assertEquals(1, GameRules.calculateStars(2))
+        assertEquals(1, GameRules.calculateStars(5))
+    }
+
+    @Test
+    fun `shop purchase equips item and prevents repurchase`() {
+        val item = GameCatalogs.shopItems.first { it.id == "wheel_emerald" }
+        val rich = GameSaveState(coins = 300)
+        val buy = GameRules.buyShopItem(rich, item)
+        assertTrue(buy is EconomyResult.Success)
+        val after = (buy as EconomyResult.Success).newState
+        assertEquals(120, after.coins)
+        assertTrue(item.id in after.ownedItemIds)
+        assertEquals(item.id, after.equipped.wheelThemeId)
+        assertTrue(GameRules.buyShopItem(after, item) is EconomyResult.Failure)
+    }
+
+    @Test
+    fun `missions achievements and chests cannot be claimed twice`() {
+        val stateWith10 = GameSaveState(
+            coins = 100,
+            levelProgress = (1..10).associateWith {
+                LevelProgress(levelId = it, completed = true, stars = 3)
+            },
+            stats = GameStats(totalWordsFound = 30, totalCoinsEarned = 200),
+        )
+        val m5 = GameCatalogs.missions.first { it.id == "m_levels_5" }
+        val mr = GameRules.claimMission(stateWith10, m5) as EconomyResult.Success
+        assertTrue(GameRules.claimMission(mr.newState, m5) is EconomyResult.Failure)
+
+        val a10 = GameCatalogs.achievements.first { it.id == "a_levels_10" }
+        val ar = GameRules.claimAchievement(mr.newState, a10) as EconomyResult.Success
+        assertTrue(GameRules.claimAchievement(ar.newState, a10) is EconomyResult.Failure)
+
+        val c10 = GameCatalogs.chests.first { it.levelMilestone == 10 }
+        val cr = GameRules.claimChest(ar.newState, c10) as EconomyResult.Success
+        assertTrue(GameRules.claimChest(cr.newState, c10) is EconomyResult.Failure)
+    }
+}

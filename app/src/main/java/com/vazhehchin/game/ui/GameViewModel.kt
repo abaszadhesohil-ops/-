@@ -1,0 +1,601 @@
+package com.vazhehchin.game.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.vazhehchin.game.audio.GameSoundEngine
+import com.vazhehchin.game.audio.HapticHelper
+import com.vazhehchin.game.data.GameAssetsRepository
+import com.vazhehchin.game.data.GameCatalogs
+import com.vazhehchin.game.domain.*
+import com.vazhehchin.game.storage.DataStoreGameStorage
+import com.vazhehchin.game.storage.GameStorageGateway
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+enum class FeedbackKind { NONE, SUCCESS, BONUS, ALREADY, ERROR, HINT }
+
+data class BannerMessage(
+    val id: Long,
+    val text: String,
+    val kind: FeedbackKind,
+)
+
+data class LevelCompleteSummary(
+    val levelId: Int,
+    val stars: Int,
+    val coinsEarned: Int,
+    val unlockedNextLevel: Int?,
+    val newlyClaimableChest: TreasureChestDef?,
+    val unlockedNewZone: ZoneInfo?,
+)
+
+data class MainUiState(
+    val isLoading: Boolean = true,
+    val levels: List<GameLevel> = emptyList(),
+    val save: GameSaveState = GameSaveState(),
+    val activeLevelId: Int = 1,
+    val wheelOrder: List<String> = emptyList(),
+    val guidedPathIndices: List<Int> = emptyList(),
+    val lastFeedbackKind: FeedbackKind = FeedbackKind.NONE,
+    val lastWordFoundKey: String? = null,
+    val wordFoundAnimNonce: Long = 0L,
+    val shakeNonce: Long = 0L,
+    val banner: BannerMessage? = null,
+    val levelCompleteSummary: LevelCompleteSummary? = null,
+    val pendingChestPopup: TreasureChestDef? = null,
+    val todayEpochDay: Long = currentUtcEpochDay(),
+) {
+    val activeLevel: GameLevel?
+        get() = levels.firstOrNull { it.id == activeLevelId }
+
+    val activeLevelProgress: LevelProgress
+        get() = save.levelProgress[activeLevelId] ?: LevelProgress(levelId = activeLevelId)
+
+    val canClaimDailyToday: Boolean
+        get() = GameRules.canClaimDaily(save, todayEpochDay)
+
+    val claimableMissionsCount: Int
+        get() = GameCatalogs.missions.count {
+            it.id !in save.claimedMissionIds && GameCatalogs.getMissionCurrentValue(it, save) >= it.target
+        }
+
+    val claimableAchievementsCount: Int
+        get() = GameCatalogs.achievements.count {
+            it.id !in save.claimedAchievementIds && GameCatalogs.getAchievementCurrentValue(it, save) >= it.target
+        }
+
+    val claimableChestsCount: Int
+        get() = GameCatalogs.chests.count {
+            it.levelMilestone !in save.claimedChestLevels && save.completedLevelsCount >= it.levelMilestone
+        }
+}
+
+private fun currentUtcEpochDay(): Long = System.currentTimeMillis() / 86_400_000L
+
+class GameViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val assetsRepo = GameAssetsRepository(application)
+    private val storage: GameStorageGateway = DataStoreGameStorage(application)
+    private val sound = GameSoundEngine(application)
+    private val haptics = HapticHelper(application)
+    private val saveMutex = Mutex()
+
+    private var dictionary: Set<String> = emptySet()
+    private var messageCounter = 1L
+    private var bannerJob: Job? = null
+
+    private val _uiState = MutableStateFlow(MainUiState())
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    init {
+        loadInitialData()
+    }
+
+    private fun loadInitialData() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val dict = assetsRepo.loadDictionary()
+                val lvls = assetsRepo.loadLevels()
+                val saved = storage.loadState()
+                Triple(dict, lvls, saved)
+            }
+            dictionary = loaded.first
+            val levels = loaded.second
+            val saved = loaded.third
+            val startLvl = saved.lastPlayedLevel.coerceIn(1, levels.size.coerceAtLeast(1))
+            val activeLvl = levels.firstOrNull { it.id == startLvl }
+            sound.updateSettings(saved.settings.soundEnabled, saved.settings.musicEnabled)
+            if (saved.settings.musicEnabled) sound.startMusicIfNeeded()
+
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    levels = levels,
+                    save = saved,
+                    activeLevelId = startLvl,
+                    wheelOrder = activeLvl?.letters ?: emptyList(),
+                    todayEpochDay = currentUtcEpochDay(),
+                )
+            }
+        }
+    }
+
+    fun startLevel(levelId: Int) {
+        val state = _uiState.value
+        val level = state.levels.firstOrNull { it.id == levelId } ?: return
+        if (!GameRules.isLevelUnlocked(state.save, levelId)) {
+            showBanner("ابتدا مرحله قبل را کامل کنید!", FeedbackKind.ERROR)
+            return
+        }
+        sound.playButtonClick()
+        val updatedSave = state.save.copy(lastPlayedLevel = levelId)
+        persistSave(updatedSave)
+        _uiState.update {
+            it.copy(
+                save = updatedSave,
+                activeLevelId = levelId,
+                wheelOrder = level.letters,
+                guidedPathIndices = emptyList(),
+                lastFeedbackKind = FeedbackKind.NONE,
+                levelCompleteSummary = null,
+            )
+        }
+    }
+
+    fun shuffleWheel() {
+        val current = _uiState.value.wheelOrder
+        if (current.size <= 1) return
+        sound.playButtonClick()
+        haptics.tick(_uiState.value.save.settings.vibrationEnabled)
+        var shuffled = current.shuffled()
+        var tries = 0
+        while (shuffled == current && tries < 5) {
+            shuffled = current.shuffled()
+            tries++
+        }
+        _uiState.update {
+            it.copy(
+                wheelOrder = shuffled,
+                guidedPathIndices = emptyList(),
+            )
+        }
+    }
+
+    /** Lightweight feedback trigger called locally on drag step without recomposing the app tree. */
+    fun onLetterStepFeedback(stepIndex: Int) {
+        sound.playLetterSelect(stepIndex)
+        haptics.tick(_uiState.value.save.settings.vibrationEnabled)
+    }
+
+    fun submitWord(rawWord: String) {
+        val state = _uiState.value
+        val level = state.activeLevel ?: return
+        if (rawWord.isEmpty()) return
+
+        val (newSave, outcome) = GameRules.evaluateWord(
+            state = state.save,
+            level = level,
+            rawInput = rawWord,
+            dictionary = dictionary,
+        )
+
+        when (outcome) {
+            is WordSubmitOutcome.TargetFound -> {
+                val vib = state.save.settings.vibrationEnabled
+                if (outcome.levelJustCompleted) {
+                    sound.playLevelComplete()
+                    haptics.success(vib)
+                } else {
+                    sound.playWordCorrect()
+                    haptics.success(vib)
+                }
+                persistSave(newSave)
+
+                val prevCompleted = state.save.completedLevelsCount
+                val nowCompleted = newSave.completedLevelsCount
+                val newlyChest = if (outcome.levelJustCompleted) {
+                    GameCatalogs.chests.firstOrNull {
+                        it.levelMilestone in (prevCompleted + 1)..nowCompleted &&
+                            it.levelMilestone !in newSave.claimedChestLevels
+                    }
+                } else null
+
+                val unlockedZone = if (outcome.unlockedLevelId != null) {
+                    val prevZ = GameCatalogs.zoneForLevel(level.id)
+                    val nextZ = GameCatalogs.zoneForLevel(outcome.unlockedLevelId)
+                    if (nextZ.index > prevZ.index) nextZ else null
+                } else null
+
+                val summary = if (outcome.levelJustCompleted) {
+                    LevelCompleteSummary(
+                        levelId = level.id,
+                        stars = outcome.starsEarned,
+                        coinsEarned = outcome.coinsAwarded,
+                        unlockedNextLevel = outcome.unlockedLevelId,
+                        newlyClaimableChest = newlyChest,
+                        unlockedNewZone = unlockedZone,
+                    )
+                } else null
+
+                _uiState.update {
+                    it.copy(
+                        save = newSave,
+                        guidedPathIndices = emptyList(),
+                        lastFeedbackKind = FeedbackKind.SUCCESS,
+                        lastWordFoundKey = outcome.word.key,
+                        wordFoundAnimNonce = it.wordFoundAnimNonce + 1,
+                        levelCompleteSummary = summary,
+                    )
+                }
+                if (!outcome.levelJustCompleted) {
+                    showBanner("آفرین! «${outcome.word.display}» پیدا شد.", FeedbackKind.SUCCESS)
+                }
+            }
+
+            is WordSubmitOutcome.BonusFound -> {
+                sound.playBonusWord()
+                haptics.success(state.save.settings.vibrationEnabled)
+                persistSave(newSave)
+                _uiState.update {
+                    it.copy(
+                        save = newSave,
+                        lastFeedbackKind = FeedbackKind.BONUS,
+                        wordFoundAnimNonce = it.wordFoundAnimNonce + 1,
+                    )
+                }
+                showBanner(
+                    "کلمه مخفی «${outcome.word.display}»! +${PersianNormalizer.toPersianDigits(outcome.coinsAwarded)} سکه",
+                    FeedbackKind.BONUS,
+                )
+            }
+
+            is WordSubmitOutcome.AlreadyFound -> {
+                sound.playButtonClick()
+                _uiState.update { it.copy(lastFeedbackKind = FeedbackKind.ALREADY) }
+                showBanner("«${outcome.displayWord}» قبلاً پیدا شده است.", FeedbackKind.ALREADY)
+            }
+
+            is WordSubmitOutcome.TooShort -> Unit
+
+            is WordSubmitOutcome.InvalidWord -> {
+                sound.playWordWrong()
+                haptics.error(state.save.settings.vibrationEnabled)
+                _uiState.update {
+                    it.copy(
+                        lastFeedbackKind = FeedbackKind.ERROR,
+                        shakeNonce = it.shakeNonce + 1,
+                    )
+                }
+                showBanner("این کلمه در فهرست واژه‌های مرحله نیست.", FeedbackKind.ERROR)
+            }
+        }
+    }
+
+    fun dismissLevelComplete() {
+        _uiState.update { it.copy(levelCompleteSummary = null) }
+    }
+
+    // --- Hints ---
+
+    fun useHintRevealLetter() {
+        val state = _uiState.value
+        val level = state.activeLevel ?: return
+        val prog = state.activeLevelProgress
+        val cost = GameCatalogs.economy.hintRevealLetterCost
+
+        val unfound = level.targetWords.firstOrNull { it.key !in prog.foundTargetKeys } ?: run {
+            showBanner("همه کلمات این مرحله پیدا شده‌اند!", FeedbackKind.HINT)
+            return
+        }
+        val alreadyRevealed = prog.revealedLetters[unfound.key] ?: emptySet()
+        val unrevealedIndex = unfound.key.indices.firstOrNull { it !in alreadyRevealed } ?: run {
+            showBanner("تمام حروف این کلمه نمایش داده شده‌اند.", FeedbackKind.HINT)
+            return
+        }
+
+        val spend = GameRules.spendCoins(state.save, cost)
+        if (spend is EconomyResult.Failure) {
+            sound.playWordWrong()
+            showBanner(spend.reason, FeedbackKind.ERROR)
+            return
+        }
+
+        sound.playCoin()
+        val updatedRevealed = prog.revealedLetters.toMutableMap()
+        updatedRevealed[unfound.key] = alreadyRevealed + unrevealedIndex
+        val updatedProg = prog.copy(
+            revealedLetters = updatedRevealed,
+            hintsUsedInRun = prog.hintsUsedInRun + 1,
+        )
+        val afterSpend = (spend as EconomyResult.Success).newState
+        val newSave = afterSpend.copy(
+            levelProgress = afterSpend.levelProgress + (level.id to updatedProg),
+            stats = afterSpend.stats.copy(totalHintsUsed = afterSpend.stats.totalHintsUsed + 1),
+        )
+        persistSave(newSave)
+        _uiState.update { it.copy(save = newSave) }
+        showBanner("یک حرف از کلمه هدف نمایان شد.", FeedbackKind.HINT)
+    }
+
+    fun useHintRevealWord() {
+        val state = _uiState.value
+        val level = state.activeLevel ?: return
+        val prog = state.activeLevelProgress
+        val cost = GameCatalogs.economy.hintRevealWordCost
+
+        val unfound = level.targetWords.firstOrNull { it.key !in prog.foundTargetKeys } ?: run {
+            showBanner("همه کلمات این مرحله پیدا شده‌اند!", FeedbackKind.HINT)
+            return
+        }
+
+        val spend = GameRules.spendCoins(state.save, cost)
+        if (spend is EconomyResult.Failure) {
+            sound.playWordWrong()
+            showBanner(spend.reason, FeedbackKind.ERROR)
+            return
+        }
+
+        val afterSpend = (spend as EconomyResult.Success).newState
+        val preHintProg = prog.copy(hintsUsedInRun = prog.hintsUsedInRun + 1)
+        val preState = afterSpend.copy(
+            levelProgress = afterSpend.levelProgress + (level.id to preHintProg),
+            stats = afterSpend.stats.copy(totalHintsUsed = afterSpend.stats.totalHintsUsed + 1),
+        )
+        val (newSave, outcome) = GameRules.evaluateWord(preState, level, unfound.key, dictionary)
+        persistSave(newSave)
+
+        val completedNow = (outcome as? WordSubmitOutcome.TargetFound)?.levelJustCompleted == true
+        if (completedNow) {
+            sound.playLevelComplete()
+            val tf = outcome as WordSubmitOutcome.TargetFound
+            val prevCompleted = state.save.completedLevelsCount
+            val nowCompleted = newSave.completedLevelsCount
+            val newlyChest = GameCatalogs.chests.firstOrNull {
+                it.levelMilestone in (prevCompleted + 1)..nowCompleted &&
+                    it.levelMilestone !in newSave.claimedChestLevels
+            }
+            val unlockedZone = tf.unlockedLevelId?.let { nextId ->
+                val p = GameCatalogs.zoneForLevel(level.id)
+                val n = GameCatalogs.zoneForLevel(nextId)
+                if (n.index > p.index) n else null
+            }
+            _uiState.update {
+                it.copy(
+                    save = newSave,
+                    guidedPathIndices = emptyList(),
+                    wordFoundAnimNonce = it.wordFoundAnimNonce + 1,
+                    levelCompleteSummary = LevelCompleteSummary(
+                        levelId = level.id,
+                        stars = tf.starsEarned,
+                        coinsEarned = tf.coinsAwarded,
+                        unlockedNextLevel = tf.unlockedLevelId,
+                        newlyClaimableChest = newlyChest,
+                        unlockedNewZone = unlockedZone,
+                    ),
+                )
+            }
+        } else {
+            sound.playWordCorrect()
+            _uiState.update {
+                it.copy(
+                    save = newSave,
+                    guidedPathIndices = emptyList(),
+                    lastWordFoundKey = unfound.key,
+                    wordFoundAnimNonce = it.wordFoundAnimNonce + 1,
+                )
+            }
+            showBanner("کلمه «${unfound.display}» آشکار شد!", FeedbackKind.HINT)
+        }
+    }
+
+    fun useHintShowPath() {
+        val state = _uiState.value
+        val level = state.activeLevel ?: return
+        val prog = state.activeLevelProgress
+        val cost = GameCatalogs.economy.hintShowPathCost
+
+        val unfound = level.targetWords.firstOrNull { it.key !in prog.foundTargetKeys } ?: run {
+            showBanner("همه کلمات این مرحله پیدا شده‌اند!", FeedbackKind.HINT)
+            return
+        }
+        val path = PersianNormalizer.findLetterPath(unfound.key, state.wheelOrder) ?: run {
+            showBanner("مسیر یافت نشد؛ دکمه جابه‌جایی حروف را امتحان کنید.", FeedbackKind.ERROR)
+            return
+        }
+
+        val spend = GameRules.spendCoins(state.save, cost)
+        if (spend is EconomyResult.Failure) {
+            sound.playWordWrong()
+            showBanner(spend.reason, FeedbackKind.ERROR)
+            return
+        }
+
+        sound.playCoin()
+        val afterSpend = (spend as EconomyResult.Success).newState
+        val updatedProg = prog.copy(hintsUsedInRun = prog.hintsUsedInRun + 1)
+        val newSave = afterSpend.copy(
+            levelProgress = afterSpend.levelProgress + (level.id to updatedProg),
+            stats = afterSpend.stats.copy(totalHintsUsed = afterSpend.stats.totalHintsUsed + 1),
+        )
+        persistSave(newSave)
+        _uiState.update {
+            it.copy(save = newSave, guidedPathIndices = path)
+        }
+        showBanner("مسیر اتصال حروف روی چرخ مشخص شد!", FeedbackKind.HINT)
+    }
+
+    // --- Daily Rewards ---
+
+    fun claimDailyReward() {
+        val today = currentUtcEpochDay()
+        when (val res = GameRules.claimDailyReward(_uiState.value.save, today)) {
+            is EconomyResult.Success -> {
+                sound.playCoin()
+                haptics.success(_uiState.value.save.settings.vibrationEnabled)
+                persistSave(res.newState)
+                _uiState.update { it.copy(save = res.newState, todayEpochDay = today) }
+                showBanner(res.message, FeedbackKind.SUCCESS)
+            }
+            is EconomyResult.Failure -> {
+                sound.playWordWrong()
+                showBanner(res.reason, FeedbackKind.ERROR)
+            }
+        }
+    }
+
+    // --- Missions, Achievements, Chests ---
+
+    fun claimMission(def: MissionDef) {
+        when (val res = GameRules.claimMission(_uiState.value.save, def)) {
+            is EconomyResult.Success -> {
+                sound.playCoin()
+                haptics.success(_uiState.value.save.settings.vibrationEnabled)
+                persistSave(res.newState)
+                _uiState.update { it.copy(save = res.newState) }
+                showBanner(res.message, FeedbackKind.SUCCESS)
+            }
+            is EconomyResult.Failure -> showBanner(res.reason, FeedbackKind.ERROR)
+        }
+    }
+
+    fun claimAchievement(def: AchievementDef) {
+        when (val res = GameRules.claimAchievement(_uiState.value.save, def)) {
+            is EconomyResult.Success -> {
+                sound.playAchievement()
+                haptics.success(_uiState.value.save.settings.vibrationEnabled)
+                persistSave(res.newState)
+                _uiState.update { it.copy(save = res.newState) }
+                showBanner(res.message, FeedbackKind.SUCCESS)
+            }
+            is EconomyResult.Failure -> showBanner(res.reason, FeedbackKind.ERROR)
+        }
+    }
+
+    fun claimChest(chest: TreasureChestDef) {
+        when (val res = GameRules.claimChest(_uiState.value.save, chest)) {
+            is EconomyResult.Success -> {
+                sound.playChestOpen()
+                haptics.success(_uiState.value.save.settings.vibrationEnabled)
+                persistSave(res.newState)
+                _uiState.update { it.copy(save = res.newState, pendingChestPopup = chest) }
+                showBanner(res.message, FeedbackKind.SUCCESS)
+            }
+            is EconomyResult.Failure -> showBanner(res.reason, FeedbackKind.ERROR)
+        }
+    }
+
+    fun dismissChestPopup() {
+        _uiState.update { it.copy(pendingChestPopup = null) }
+    }
+
+    // --- Shop ---
+
+    fun buyOrEquipItem(item: ShopItem) {
+        val currentSave = _uiState.value.save
+        val res = if (item.id in currentSave.ownedItemIds) {
+            GameRules.equipShopItem(currentSave, item)
+        } else {
+            GameRules.buyShopItem(currentSave, item)
+        }
+        when (res) {
+            is EconomyResult.Success -> {
+                if (res.coinsDelta < 0) sound.playCoin() else sound.playButtonClick()
+                persistSave(res.newState)
+                _uiState.update { it.copy(save = res.newState) }
+                showBanner(res.message, FeedbackKind.SUCCESS)
+            }
+            is EconomyResult.Failure -> {
+                sound.playWordWrong()
+                showBanner(res.reason, FeedbackKind.ERROR)
+            }
+        }
+    }
+
+    // --- Profile & Settings ---
+
+    fun updatePlayerName(name: String) {
+        val clean = name.trim().take(20).ifBlank { "مسافر واژه‌ها" }
+        val updated = _uiState.value.save.copy(playerName = clean)
+        persistSave(updated)
+        _uiState.update { it.copy(save = updated) }
+        showBanner("نام بازیکن ذخیره شد.", FeedbackKind.SUCCESS)
+    }
+
+    fun updateSettings(transform: (UserSettings) -> UserSettings) {
+        val current = _uiState.value.save
+        val nextSettings = transform(current.settings)
+        val updated = current.copy(settings = nextSettings)
+        sound.updateSettings(nextSettings.soundEnabled, nextSettings.musicEnabled)
+        persistSave(updated)
+        _uiState.update { it.copy(save = updated) }
+    }
+
+    fun resetAllProgress() {
+        viewModelScope.launch {
+            saveMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    storage.clearState()
+                }
+            }
+            val fresh = GameSaveState()
+            val firstLevel = _uiState.value.levels.firstOrNull()
+            sound.updateSettings(fresh.settings.soundEnabled, fresh.settings.musicEnabled)
+            _uiState.update {
+                it.copy(
+                    save = fresh,
+                    activeLevelId = 1,
+                    wheelOrder = firstLevel?.letters ?: emptyList(),
+                    guidedPathIndices = emptyList(),
+                    levelCompleteSummary = null,
+                )
+            }
+            showBanner("اطلاعات بازی با موفقیت پاک شد.", FeedbackKind.HINT)
+        }
+    }
+
+    fun onAppPause() {
+        sound.stopMusic()
+    }
+
+    fun onAppResume() {
+        if (_uiState.value.save.settings.musicEnabled) {
+            sound.startMusicIfNeeded()
+        }
+        _uiState.update { it.copy(todayEpochDay = currentUtcEpochDay()) }
+    }
+
+    private fun showBanner(text: String, kind: FeedbackKind) {
+        val id = ++messageCounter
+        bannerJob?.cancel()
+        _uiState.update { it.copy(banner = BannerMessage(id, text, kind)) }
+        bannerJob = viewModelScope.launch {
+            delay(2300L)
+            _uiState.update { state ->
+                if (state.banner?.id == id) state.copy(banner = null) else state
+            }
+        }
+    }
+
+    private fun persistSave(state: GameSaveState) {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveMutex.withLock {
+                storage.saveState(state)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        sound.release()
+        super.onCleared()
+    }
+}

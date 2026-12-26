@@ -1,0 +1,261 @@
+package com.vazhehchin.game.ui.navigation
+
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.ui.theme.CharcoalDeep
+import com.example.ui.theme.CharcoalSurface
+import com.example.ui.theme.GoldBright
+import com.example.ui.theme.WarmIvory
+import com.vazhehchin.game.data.GameCatalogs
+import com.vazhehchin.game.ui.GameViewModel
+import com.vazhehchin.game.ui.MainUiState
+import com.vazhehchin.game.ui.components.FeedbackBannerOverlay
+import com.vazhehchin.game.ui.components.GoldButton3D
+import com.vazhehchin.game.ui.components.LuxuryCard
+import com.vazhehchin.game.ui.screens.*
+
+object VazhehRoutes {
+    const val HOME = "home"
+    const val PLAY = "play"
+    const val MAP = "map"
+    const val DAILY = "daily"
+    const val MISSIONS = "missions"
+    const val ACHIEVEMENTS = "achievements"
+    const val SHOP = "shop"
+    const val PROFILE = "profile"
+    const val SETTINGS = "settings"
+}
+
+@Composable
+fun VazhehChinApp(
+    viewModel: GameViewModel,
+    uiState: MainUiState,
+) {
+    if (uiState.isLoading) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CharcoalDeep),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CircularProgressIndicator(color = GoldBright)
+                Text(
+                    text = "در حال آماده‌سازی واژه‌چین...",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = WarmIvory,
+                )
+            }
+        }
+        return
+    }
+
+    val navController = rememberNavController()
+    val reducedAnim = uiState.save.settings.reducedAnimations
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavHost(
+            navController = navController,
+            startDestination = VazhehRoutes.HOME,
+            enterTransition = { if (reducedAnim) EnterTransition.None else fadeIn(tween(200)) },
+            exitTransition = { if (reducedAnim) ExitTransition.None else fadeOut(tween(180)) },
+            popEnterTransition = { if (reducedAnim) EnterTransition.None else fadeIn(tween(200)) },
+            popExitTransition = { if (reducedAnim) ExitTransition.None else fadeOut(tween(180)) },
+        ) {
+            composable(VazhehRoutes.HOME) {
+                HomeScreen(
+                    uiState = uiState,
+                    onStartGame = {
+                        viewModel.startLevel(uiState.save.lastPlayedLevel.coerceIn(1, 150))
+                        navController.navigate(VazhehRoutes.PLAY)
+                    },
+                    onOpenMap = { navController.navigate(VazhehRoutes.MAP) },
+                    onOpenDaily = { navController.navigate(VazhehRoutes.DAILY) },
+                    onOpenMissions = { navController.navigate(VazhehRoutes.MISSIONS) },
+                    onOpenAchievements = { navController.navigate(VazhehRoutes.ACHIEVEMENTS) },
+                    onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
+                    onOpenProfile = { navController.navigate(VazhehRoutes.PROFILE) },
+                    onOpenSettings = { navController.navigate(VazhehRoutes.SETTINGS) },
+                )
+            }
+
+            composable(VazhehRoutes.PLAY) {
+                GamePlayScreen(
+                    uiState = uiState,
+                    onBack = { navController.popBackStack() },
+                    onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
+                    onOpenMap = {
+                        navController.navigate(VazhehRoutes.MAP) {
+                            popUpTo(VazhehRoutes.HOME)
+                        }
+                    },
+                    onLetterStepFeedback = viewModel::onLetterStepFeedback,
+                    onSubmitWord = viewModel::submitWord,
+                    onShuffle = viewModel::shuffleWheel,
+                    onHintLetter = viewModel::useHintRevealLetter,
+                    onHintWord = viewModel::useHintRevealWord,
+                    onHintPath = viewModel::useHintShowPath,
+                    onNextLevel = { nextId -> viewModel.startLevel(nextId) },
+                    onClaimChestFromSummary = { milestone ->
+                        GameCatalogs.chests.firstOrNull { it.levelMilestone == milestone }?.let {
+                            viewModel.claimChest(it)
+                        }
+                        navController.navigate(VazhehRoutes.MAP) {
+                            popUpTo(VazhehRoutes.HOME)
+                        }
+                    },
+                    onDismissSummary = viewModel::dismissLevelComplete,
+                )
+            }
+
+            composable(VazhehRoutes.MAP) {
+                AdventureMapScreen(
+                    uiState = uiState,
+                    onBack = { navController.popBackStack() },
+                    onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
+                    onSelectLevel = { levelId ->
+                        viewModel.startLevel(levelId)
+                        navController.navigate(VazhehRoutes.PLAY)
+                    },
+                    onClaimChest = viewModel::claimChest,
+                )
+            }
+
+            composable(VazhehRoutes.DAILY) {
+                DailyRewardsScreen(
+                    uiState = uiState,
+                    onBack = { navController.popBackStack() },
+                    onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
+                    onClaimDaily = viewModel::claimDailyReward,
+                )
+            }
+
+            composable(VazhehRoutes.MISSIONS) {
+                MissionsScreen(
+                    uiState = uiState,
+                    onBack = { navController.popBackStack() },
+                    onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
+                    onClaimMission = viewModel::claimMission,
+                )
+            }
+
+            composable(VazhehRoutes.ACHIEVEMENTS) {
+                AchievementsScreen(
+                    uiState = uiState,
+                    onBack = { navController.popBackStack() },
+                    onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
+                    onClaimAchievement = viewModel::claimAchievement,
+                )
+            }
+
+            composable(VazhehRoutes.SHOP) {
+                ShopScreen(
+                    uiState = uiState,
+                    onBack = { navController.popBackStack() },
+                    onBuyOrEquip = viewModel::buyOrEquipItem,
+                )
+            }
+
+            composable(VazhehRoutes.PROFILE) {
+                ProfileScreen(
+                    uiState = uiState,
+                    onBack = { navController.popBackStack() },
+                    onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
+                    onUpdateName = viewModel::updatePlayerName,
+                )
+            }
+
+            composable(VazhehRoutes.SETTINGS) {
+                SettingsScreen(
+                    uiState = uiState,
+                    onBack = { navController.popBackStack() },
+                    onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
+                    onToggleMusic = { on -> viewModel.updateSettings { it.copy(musicEnabled = on) } },
+                    onToggleSound = { on -> viewModel.updateSettings { it.copy(soundEnabled = on) } },
+                    onToggleVibration = { on -> viewModel.updateSettings { it.copy(vibrationEnabled = on) } },
+                    onChangeTextScale = { scale -> viewModel.updateSettings { it.copy(textScale = scale) } },
+                    onToggleReducedAnimations = { on -> viewModel.updateSettings { it.copy(reducedAnimations = on) } },
+                    onResetProgress = viewModel::resetAllProgress,
+                )
+            }
+        }
+
+        // Global Feedback Toast Banner
+        FeedbackBannerOverlay(
+            banner = uiState.banner,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 62.dp),
+        )
+
+        // Chest Opened Reward Modal
+        uiState.pendingChestPopup?.let { chest ->
+            val previewPainter = if (LocalInspectionMode.current) painterResource(R.drawable.img_treasure_chest) else null
+            Dialog(onDismissRequest = viewModel::dismissChestPopup) {
+                LuxuryCard(borderColor = GoldBright, backgroundColor = CharcoalSurface) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AsyncImage(
+                            model = R.drawable.img_treasure_chest,
+                            contentDescription = stringResource(R.string.cd_chest),
+                            placeholder = previewPainter,
+                            error = previewPainter,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(120.dp)
+                                .clip(RoundedCornerShape(18.dp)),
+                        )
+                        Text(
+                            text = "${chest.title} باز شد!",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = GoldBright,
+                        )
+                        Text(
+                            text = chest.rewardDescription,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = WarmIvory,
+                            textAlign = TextAlign.Center,
+                        )
+                        GoldButton3D(
+                            text = "عالی!",
+                            onClick = viewModel::dismissChestPopup,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
