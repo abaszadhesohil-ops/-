@@ -509,6 +509,11 @@ fun SettingsScreen(
     onExportBackupCode: () -> String,
     onImportBackupCode: (String) -> Boolean,
     onCheckForUpdates: () -> Unit,
+    onOpenMap: () -> Unit = {},
+    onOpenDaily: () -> Unit = {},
+    onOpenMissions: () -> Unit = {},
+    onOpenAchievements: () -> Unit = {},
+    onOpenProfile: () -> Unit = {},
 ) {
     val settings = uiState.save.settings
     val clipboard = LocalClipboardManager.current
@@ -540,6 +545,86 @@ fun SettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                // Quick-access game rooms card (keeps HomeScreen ultra-clean with strictly 2 buttons!)
+                LuxuryCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "بخش‌های بازی",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = GoldBright,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            WalnutButton3D(
+                                text = "نقشه مراحل",
+                                onClick = onOpenMap,
+                                icon = Icons.Filled.Map,
+                                height = 44.dp,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_map_button",
+                            )
+                            WalnutButton3D(
+                                text = "فروشگاه",
+                                onClick = onOpenShop,
+                                icon = Icons.Filled.Storefront,
+                                height = 44.dp,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_shop_button",
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            WalnutButton3D(
+                                text = "جایزه روزانه",
+                                onClick = onOpenDaily,
+                                icon = Icons.Filled.CardGiftcard,
+                                badgeCount = if (uiState.canClaimDailyToday) 1 else 0,
+                                height = 44.dp,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_daily_button",
+                            )
+                            WalnutButton3D(
+                                text = "پروفایل",
+                                onClick = onOpenProfile,
+                                icon = Icons.Filled.Person,
+                                height = 44.dp,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_profile_button",
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            WalnutButton3D(
+                                text = "مأموریت‌ها",
+                                onClick = onOpenMissions,
+                                icon = Icons.Filled.AssignmentTurnedIn,
+                                badgeCount = uiState.claimableMissionsCount,
+                                height = 44.dp,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_missions_button",
+                            )
+                            WalnutButton3D(
+                                text = "دستاوردها",
+                                onClick = onOpenAchievements,
+                                icon = Icons.Filled.EmojiEvents,
+                                badgeCount = uiState.claimableAchievementsCount,
+                                height = 44.dp,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_achievements_button",
+                            )
+                        }
+                    }
+                }
+
                 LuxuryCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),

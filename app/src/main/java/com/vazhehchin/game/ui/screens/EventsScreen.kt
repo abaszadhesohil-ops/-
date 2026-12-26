@@ -41,6 +41,11 @@ fun holidayIconForKey(key: String): ImageVector = when (key) {
     else -> Icons.Filled.Celebration
 }
 
+/**
+ * Automatic Iranian calendar info & Daily Challenge screen.
+ * ALL manual holiday preview/selector buttons are removed: holiday themes activate strictly
+ * on their real official calendar dates and revert automatically afterward.
+ */
 @Composable
 fun EventsScreen(
     uiState: MainUiState,
@@ -48,14 +53,12 @@ fun EventsScreen(
     onOpenShop: () -> Unit,
     onClaimEventGift: () -> Unit,
     onStartDailyChallenge: () -> Unit,
-    onSelectPreviewEvent: (String?) -> Unit,
 ) {
     val active = uiState.activeEvent
     val (gy, gm, gd) = uiState.todayGregorian
     val jalaliToday = remember(gy, gm, gd) { IranianCalendar.gregorianToJalali(gy, gm, gd) }
     val upcoming = remember(gy, gm, gd) { IranianEventsCatalog.upcomingEvents(gy, gm, gd) }
     val canClaimGift = uiState.canClaimActiveEventGift
-    val isPreviewMode = active?.isPreview == true
 
     val monthNames = remember {
         listOf(
@@ -65,7 +68,11 @@ fun EventsScreen(
     }
     val jalaliLabel = "${PersianNormalizer.toPersianDigits(jalaliToday.day)} ${monthNames.getOrElse(jalaliToday.month - 1) { "" }} ${PersianNormalizer.toPersianDigits(jalaliToday.year)}"
 
-    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.32f) {
+    FantasyBackground(
+        backgroundId = uiState.save.equipped.backgroundId,
+        scrimAlpha = 0.32f,
+        reducedAnim = uiState.save.settings.reducedAnimations,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -74,7 +81,7 @@ fun EventsScreen(
                 .align(Alignment.TopCenter),
         ) {
             LuxuryTopBar(
-                title = "رویدادها و جشن‌ها",
+                title = "تقویم جشن‌ها و چالش روز",
                 coins = uiState.save.coins,
                 onBack = onBack,
                 onCoinClick = onOpenShop,
@@ -85,7 +92,6 @@ fun EventsScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Today's Jalali Date + Auto Theme Notice
                 item {
                     LuxuryCard(
                         modifier = Modifier.fillMaxWidth(),
@@ -107,38 +113,26 @@ fun EventsScreen(
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(50),
-                                    color = if (isPreviewMode) WalnutWarm else SageDark,
-                                    border = BorderStroke(1.dp, if (isPreviewMode) AmberGlow else SageBright),
+                                    color = SageDark,
+                                    border = BorderStroke(1.dp, SageBright),
                                 ) {
                                     Text(
-                                        text = if (isPreviewMode) "پیش‌نمایش" else "تشخیص خودکار",
+                                        text = "تغییر خودکار تم",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isPreviewMode) AmberGlow else SageBright,
+                                        color = SageBright,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                     )
                                 }
                             }
                             Text(
-                                text = "در هر عید یا مناسبت ملی و مذهبی ایران، رابط کاربری بازی به‌صورت خودکار به رنگ و فضای همان جشن درمی‌آید و پس از پایان روز رویداد، به حالت کلاسیک زغالی و طلایی برمی‌گردد.",
+                                text = "تم، پس‌زمینه و نوای ایرانی واژه‌چین در عیدهای رسمی ایران به‌صورت کاملاً خودکار تغییر می‌کند و پس از پایان مناسبت به حالت اصلی برمی‌گردد.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = WarmSand,
                             )
-                            if (isPreviewMode) {
-                                WalnutButton3D(
-                                    text = "بازگشت به تاریخ واقعی گوشی",
-                                    onClick = { onSelectPreviewEvent(null) },
-                                    icon = Icons.Filled.Restore,
-                                    highlightBorder = true,
-                                    height = 44.dp,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    testTag = "exit_event_preview_button",
-                                )
-                            }
                         }
                     }
                 }
 
-                // Active Event Showcase Card
                 if (active != null) {
                     item {
                         val pal = active.event.palette
@@ -186,25 +180,23 @@ fun EventsScreen(
                                     color = WarmSand,
                                     textAlign = TextAlign.Center,
                                 )
-                                if (!isPreviewMode) {
-                                    Text(
-                                        text = "${PersianNormalizer.toPersianDigits(active.daysRemaining)} روز تا پایان این رویداد",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = pal.secondaryBright,
-                                    )
-                                    GoldButton3D(
-                                        text = if (canClaimGift) {
-                                            "دریافت عیدی ویژه (+${PersianNormalizer.toPersianDigits(active.event.rewardCoins)} سکه)"
-                                        } else {
-                                            "عیدی این رویداد دریافت شده"
-                                        },
-                                        onClick = onClaimEventGift,
-                                        enabled = canClaimGift,
-                                        icon = if (canClaimGift) Icons.Filled.CardGiftcard else Icons.Filled.CheckCircle,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        testTag = "claim_event_gift_button",
-                                    )
-                                }
+                                Text(
+                                    text = "${PersianNormalizer.toPersianDigits(active.daysRemaining)} روز تا پایان این مناسبت",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = pal.secondaryBright,
+                                )
+                                GoldButton3D(
+                                    text = if (canClaimGift) {
+                                        "دریافت عیدی (+${PersianNormalizer.toPersianDigits(active.event.rewardCoins)} سکه)"
+                                    } else {
+                                        "عیدی این مناسبت دریافت شده"
+                                    },
+                                    onClick = onClaimEventGift,
+                                    enabled = canClaimGift,
+                                    icon = if (canClaimGift) Icons.Filled.CardGiftcard else Icons.Filled.CheckCircle,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    testTag = "claim_event_gift_button",
+                                )
                             }
                         }
                     }
@@ -266,10 +258,9 @@ fun EventsScreen(
                     }
                 }
 
-                // Section Title: Iranian Calendar Events & Optional Preview
                 item {
                     Text(
-                        text = "تقویم جشن‌ها و مناسبت‌های ایران (با امکان پیش‌نمایش تم)",
+                        text = "تقویم مناسبت‌های پیش‌روی ایران",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = WarmIvory,
                         modifier = Modifier.padding(top = 6.dp),
@@ -278,13 +269,9 @@ fun EventsScreen(
 
                 items(upcoming, key = { it.event.id }) { item ->
                     val ev = item.event
-                    val selectedPreview = uiState.save.previewEventId == ev.id
                     LuxuryCard(
                         modifier = Modifier.fillMaxWidth(),
-                        borderColor = when {
-                            selectedPreview || item.isActiveNow -> ev.palette.accentBright
-                            else -> BronzeBorder.copy(alpha = 0.6f)
-                        },
+                        borderColor = if (item.isActiveNow) ev.palette.accentBright else BronzeBorder.copy(alpha = 0.6f),
                     ) {
                         Row(
                             modifier = Modifier
@@ -319,22 +306,19 @@ fun EventsScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = WarmSand,
                                 )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (item.isActiveNow) SageDark else CharcoalDeep.copy(alpha = 0.72f),
+                                border = BorderStroke(1.dp, if (item.isActiveNow) SageBright else BronzeBorder.copy(alpha = 0.5f)),
+                            ) {
                                 Text(
-                                    text = if (item.isActiveNow) "هم‌اکنون فعال است!" else "${PersianNormalizer.toPersianDigits(item.daysUntil)} روز مانده",
+                                    text = if (item.isActiveNow) "فعال" else "${PersianNormalizer.toPersianDigits(item.daysUntil)} روز",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (item.isActiveNow) SageBright else WarmIvory.copy(alpha = 0.72f),
+                                    color = if (item.isActiveNow) SageBright else WarmSand,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 )
                             }
-                            WalnutButton3D(
-                                text = if (selectedPreview) "لغو" else "پیش‌نمایش",
-                                onClick = {
-                                    onSelectPreviewEvent(if (selectedPreview) null else ev.id)
-                                },
-                                highlightBorder = selectedPreview,
-                                height = 42.dp,
-                                modifier = Modifier.width(92.dp),
-                                testTag = "preview_event_${ev.id}",
-                            )
                         }
                     }
                 }

@@ -48,6 +48,11 @@ fun AdventureMapScreen(
     onOpenShop: () -> Unit,
     onSelectLevel: (Int) -> Unit,
     onClaimChest: (TreasureChestDef) -> Unit,
+    onOpenDaily: () -> Unit = {},
+    onOpenMissions: () -> Unit = {},
+    onOpenAchievements: () -> Unit = {},
+    onOpenProfile: () -> Unit = {},
+    onOpenEvents: () -> Unit = {},
 ) {
     var previewChest by remember { mutableStateOf<TreasureChestDef?>(null) }
     val activeZoneDefault = remember(uiState.save.lastPlayedLevel) {
@@ -61,7 +66,11 @@ fun AdventureMapScreen(
         else -> "bg_castle"
     }
 
-    FantasyBackground(backgroundId = zoneBgId, scrimAlpha = 0.30f) {
+    FantasyBackground(
+        backgroundId = zoneBgId,
+        scrimAlpha = 0.30f,
+        reducedAnim = uiState.save.settings.reducedAnimations,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -75,6 +84,22 @@ fun AdventureMapScreen(
                 onBack = onBack,
                 onCoinClick = onOpenShop,
             )
+
+            // Compact secondary hub preserving every game feature cleanly off HomeScreen
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MapHubChip("روزانه", Icons.Filled.CardGiftcard, uiState.canClaimDailyToday, onOpenDaily, "hub_daily_chip")
+                MapHubChip("مأموریت", Icons.Filled.AssignmentTurnedIn, uiState.claimableMissionsCount > 0, onOpenMissions, "hub_missions_chip")
+                MapHubChip("دستاورد", Icons.Filled.EmojiEvents, uiState.claimableAchievementsCount > 0, onOpenAchievements, "hub_achievements_chip")
+                MapHubChip("چالش روز", Icons.Filled.Bolt, uiState.canClaimDailyChallenge || uiState.canClaimActiveEventGift, onOpenEvents, "hub_events_chip")
+                MapHubChip("فروشگاه", Icons.Filled.Storefront, false, onOpenShop, "hub_shop_chip")
+                MapHubChip("پروفایل", Icons.Filled.Person, false, onOpenProfile, "hub_profile_chip")
+            }
 
             // 7 Progressive Paths Selector Strip (Horizontally Scrollable)
             Row(
@@ -501,3 +526,51 @@ private fun TreasureChestDialog(
         }
     }
 }
+
+@Composable
+private fun MapHubChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    hasBadge: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = CharcoalCard.copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, if (hasBadge) SageBright else BronzeBorder.copy(alpha = 0.72f)),
+        modifier = Modifier
+            .heightIn(min = 42.dp)
+            .minimumInteractiveComponentSize()
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (hasBadge) SageBright else GoldBright,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = WarmIvory,
+                maxLines = 1,
+            )
+            if (hasBadge) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(SageBright),
+                )
+            }
+        }
+    }
+}
+

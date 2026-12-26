@@ -47,6 +47,8 @@ data class LevelCompleteSummary(
 
 data class MainUiState(
     val isLoading: Boolean = true,
+    val loadingProgress: Float = 0.08f,
+    val loadingMessage: String = "در حال آماده‌سازی واژه‌چین...",
     val levels: List<GameLevel> = emptyList(),
     val save: GameSaveState = GameSaveState(),
     val activeLevelId: Int = 1,
@@ -57,11 +59,13 @@ data class MainUiState(
     val wordFoundAnimNonce: Long = 0L,
     val shakeNonce: Long = 0L,
     val banner: BannerMessage? = null,
+    val unlockedAchievementToast: AchievementDef? = null,
     val levelCompleteSummary: LevelCompleteSummary? = null,
     val pendingChestPopup: TreasureChestDef? = null,
     val isDailyChallengeMode: Boolean = false,
     val todayEpochDay: Long = currentUtcEpochDay(),
     val todayGregorian: Triple<Int, Int, Int> = IranianCalendar.todayGregorian(),
+    val nowEpochMs: Long = System.currentTimeMillis(),
     val updateCheckResult: UpdateCheckResult = UpdateCheckResult.Idle,
     val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     val showUpdateDialog: Boolean = false,
@@ -75,9 +79,9 @@ data class MainUiState(
     val canClaimDailyToday: Boolean
         get() = GameRules.canClaimDaily(save, todayEpochDay)
 
+    /** 100% automatic Iranian calendar holiday theme (no manual override buttons). */
     val activeEvent: ActiveEventStatus?
-        get() = IranianEventsCatalog.resolveDisplayEvent(
-            previewEventId = save.previewEventId,
+        get() = IranianEventsCatalog.resolveAutoEvent(
             gy = todayGregorian.first,
             gm = todayGregorian.second,
             gd = todayGregorian.third,
@@ -91,6 +95,12 @@ data class MainUiState(
 
     val canClaimDailyChallenge: Boolean
         get() = GameRules.canClaimDailyChallenge(save, todayEpochDay)
+
+    val canSpinWheel: Boolean
+        get() = GameRules.canSpinWheel(save, nowEpochMs)
+
+    val wheelRemainingMinutes: Int
+        get() = GameRules.wheelRemainingMinutes(save, nowEpochMs)
 
     val claimableMissionsCount: Int
         get() = GameCatalogs.missions.count {
@@ -121,6 +131,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private var dictionary: Set<String> = emptySet()
     private var messageCounter = 1L
     private var bannerJob: Job? = null
+    private var achieveToastJob: Job? = null
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -131,30 +142,42 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadInitialData() {
         viewModelScope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                val dict = assetsRepo.loadDictionary()
-                val lvls = assetsRepo.loadLevels()
-                val saved = storage.loadState()
-                Triple(dict, lvls, saved)
-            }
-            dictionary = loaded.first
-            val levels = loaded.second
-            val saved = loaded.third
-            val startLvl = saved.lastPlayedLevel.coerceIn(1, levels.size.coerceAtLeast(1))
-            val activeLvl = levels.firstOrNull { it.id == startLvl }
+            _uiState.update { it.copy(loadingProgress = 0.16f, loadingMessage = "در حال بارگذاری فرهنگ واژه‌های فارسی...") }
+            val dict = withContext(Dispatchers.IO) { assetsRepo.loadDictionary() }
+            dictionary = dict
+
+            _uiState.update { it.copy(loadingProgress = 0.38f, loadingMessage = "آماده‌سازی ۱۵۰ مرحله و ۷ مسیر...") }
+            val levels = withContext(Dispatchers.IO) { assetsRepo.loadLevels() }
+
+            _uiState.update { it.copy(loadingProgress = 0.62f, loadingMessage = "بازیابی پیشرفت و دستاوردهای شما...") }
+            val saved = withContext(Dispatchers.IO) { storage.loadState() }
+
+            _uiState.update { it.copy(loadingProgress = 0.82f, loadingMessage = "کوک کردن ساز و نوای ایرانی...") }
+            sound.warmUp()
+            val todayG = IranianCalendar.todayGregorian()
+            val autoEvent = IranianEventsCatalog.resolveAutoEvent(todayG.first, todayG.second, todayG.third)
             sound.updateSettings(saved.settings.soundEnabled, saved.settings.musicEnabled)
+            sound.updateMusicTheme(autoEvent?.event?.musicTheme ?: HolidayMusicTheme.CLASSIC)
             if (saved.settings.musicEnabled) sound.startMusicIfNeeded()
 
+            val startLvl = saved.lastPlayedLevel.coerceIn(1, levels.size.coerceAtLeast(1))
+            val activeLvl = levels.firstOrNull { it.id == startLvl }
             _uiState.update {
                 it.copy(
-                    isLoading = false,
+                    loadingProgress = 1f,
+                    loadingMessage = "آماده برای آغاز ماجراجویی!",
                     levels = levels,
                     save = saved,
                     activeLevelId = startLvl,
                     wheelOrder = activeLvl?.letters ?: emptyList(),
                     todayEpochDay = currentUtcEpochDay(),
+                    todayGregorian = todayG,
+                    nowEpochMs = System.currentTimeMillis(),
                 )
             }
+            // Brief frame allow for smooth progress bar completion before crossfade (not a fake wait!)
+            delay(180L)
+            _uiState.update { it.copy(isLoading = false) }
             // Non-blocking background update check (fails silently when offline!)
             checkForUpdates(manual = false)
         }
@@ -233,7 +256,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("ابتدا مرحله قبل را کامل کنید!", FeedbackKind.ERROR)
             return
         }
-        sound.playButtonClick()
+        sound.playLevelTransition()
         val updatedSave = if (asDailyChallenge) state.save else state.save.copy(lastPlayedLevel = levelId)
         if (!asDailyChallenge) persistSave(updatedSave)
         _uiState.update {
@@ -245,6 +268,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 lastFeedbackKind = FeedbackKind.NONE,
                 levelCompleteSummary = null,
                 isDailyChallengeMode = asDailyChallenge,
+                nowEpochMs = System.currentTimeMillis(),
             )
         }
     }
@@ -279,16 +303,36 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setPreviewEvent(eventId: String?) {
-        val updated = _uiState.value.save.copy(previewEventId = eventId)
-        persistSave(updated)
-        _uiState.update { it.copy(save = updated) }
-        val ev = IranianEventsCatalog.eventById(eventId)
-        if (ev != null) {
-            showBanner("پیش‌نمایش تم «${ev.title}» فعال شد.", FeedbackKind.HINT)
-        } else {
-            showBanner("تم بازی به تاریخ واقعی گوشی بازگشت.", FeedbackKind.SUCCESS)
+    fun onWheelTick() {
+        sound.playWheelTick()
+        haptics.tick(_uiState.value.save.settings.vibrationEnabled)
+    }
+
+    fun onWheelStop() {
+        sound.playWheelStop()
+        haptics.success(_uiState.value.save.settings.vibrationEnabled)
+    }
+
+    fun claimWheelPrize(prizeCoins: Int) {
+        val now = System.currentTimeMillis()
+        val prevSave = _uiState.value.save
+        when (val res = GameRules.claimWheelReward(prevSave, prizeCoins, now)) {
+            is EconomyResult.Success -> {
+                if (prizeCoins >= 40) sound.playSpecialWhistle() else sound.playCoin()
+                persistSave(res.newState)
+                _uiState.update { it.copy(save = res.newState, nowEpochMs = now) }
+                showBanner(res.message, FeedbackKind.BONUS)
+                checkNewlyUnlockedAchievement(prevSave, res.newState)
+            }
+            is EconomyResult.Failure -> {
+                sound.playWordWrong()
+                showBanner(res.reason, FeedbackKind.ERROR)
+            }
         }
+    }
+
+    fun refreshWheelClock() {
+        _uiState.update { it.copy(nowEpochMs = System.currentTimeMillis()) }
     }
 
     fun exportBackupCode(): String {
@@ -430,9 +474,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         levelCompleteSummary = summary,
                     )
                 }
-                if (!outcome.levelJustCompleted) {
+                if (outcome.levelJustCompleted) {
+                    // Play signature joyful whistle chime on milestone every 5 levels!
+                    if (level.id % 5 == 0) sound.playSpecialWhistle()
+                } else {
                     showBanner("آفرین! «${outcome.word.display}» پیدا شد.", FeedbackKind.SUCCESS)
                 }
+                checkNewlyUnlockedAchievement(state.save, finalSave)
             }
 
             is WordSubmitOutcome.BonusFound -> {
@@ -450,6 +498,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     "کلمه مخفی «${outcome.word.display}»! +${PersianNormalizer.toPersianDigits(outcome.coinsAwarded)} سکه",
                     FeedbackKind.BONUS,
                 )
+                checkNewlyUnlockedAchievement(state.save, newSave)
             }
 
             is WordSubmitOutcome.AlreadyFound -> {
@@ -761,14 +810,36 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onAppResume() {
+        val todayG = IranianCalendar.todayGregorian()
+        val autoEvent = IranianEventsCatalog.resolveAutoEvent(todayG.first, todayG.second, todayG.third)
+        sound.updateMusicTheme(autoEvent?.event?.musicTheme ?: HolidayMusicTheme.CLASSIC)
         if (_uiState.value.save.settings.musicEnabled) {
             sound.startMusicIfNeeded()
         }
         _uiState.update {
             it.copy(
                 todayEpochDay = currentUtcEpochDay(),
-                todayGregorian = IranianCalendar.todayGregorian(),
+                todayGregorian = todayG,
+                nowEpochMs = System.currentTimeMillis(),
             )
+        }
+    }
+
+    private fun checkNewlyUnlockedAchievement(before: GameSaveState, after: GameSaveState) {
+        val newly = GameCatalogs.achievements.firstOrNull { def ->
+            def.id !in after.claimedAchievementIds &&
+                GameCatalogs.getAchievementCurrentValue(def, before) < def.target &&
+                GameCatalogs.getAchievementCurrentValue(def, after) >= def.target
+        } ?: return
+
+        sound.playSpecialWhistle()
+        achieveToastJob?.cancel()
+        _uiState.update { it.copy(unlockedAchievementToast = newly) }
+        achieveToastJob = viewModelScope.launch {
+            delay(3200L)
+            _uiState.update { st ->
+                if (st.unlockedAchievementToast?.id == newly.id) st.copy(unlockedAchievementToast = null) else st
+            }
         }
     }
 

@@ -160,35 +160,59 @@ class VazhehChinGameTest {
     }
 
     @Test
-    fun `iranian holidays activate on exact dates and revert afterward`() {
+    fun `iranian holidays activate automatically on exact dates and revert afterward`() {
         // 2026-03-21 == 1405-01-01 (Nowruz Day 1)
-        val nowruzStart = IranianEventsCatalog.activeEventForDate(2026, 3, 21)
+        val nowruzStart = IranianEventsCatalog.resolveAutoEvent(2026, 3, 21)
         assertNotNull(nowruzStart)
         assertEquals("nowruz", nowruzStart!!.event.id)
+        assertEquals("bg_nowruz", nowruzStart.event.backgroundId)
+        assertEquals(HolidayMusicTheme.NOWRUZ, nowruzStart.event.musicTheme)
         assertFalse(nowruzStart.isPreview)
 
         // 2026-04-03 == 1405-01-14 (Day after Nowruz 13) -> MUST auto-revert to null!
-        val afterNowruz = IranianEventsCatalog.activeEventForDate(2026, 4, 3)
+        val afterNowruz = IranianEventsCatalog.resolveAutoEvent(2026, 4, 3)
         assertNull(afterNowruz)
 
         // 2026-12-21 == 1405-09-30 (Yalda Night)
-        val yalda = IranianEventsCatalog.activeEventForDate(2026, 12, 21)
+        val yalda = IranianEventsCatalog.resolveAutoEvent(2026, 12, 21)
         assertNotNull(yalda)
         assertEquals("yalda", yalda!!.event.id)
+        assertEquals("bg_yalda", yalda.event.backgroundId)
+        assertEquals(HolidayMusicTheme.YALDA, yalda.event.musicTheme)
 
         // 2026-12-22 == 1405-10-01 (Day after Yalda) -> MUST auto-revert to null!
-        val afterYalda = IranianEventsCatalog.activeEventForDate(2026, 12, 22)
+        val afterYalda = IranianEventsCatalog.resolveAutoEvent(2026, 12, 22)
         assertNull(afterYalda)
 
-        // Claiming event eidi works once per year, blocked in preview mode
-        val preview = IranianEventsCatalog.resolveDisplayEvent("nowruz", 2026, 12, 22)
-        assertNotNull(preview)
-        assertTrue(preview!!.isPreview)
-        assertTrue(GameRules.claimEventGift(GameSaveState(), preview) is EconomyResult.Failure)
-
+        // Claiming event eidi works strictly once per year
         val claim1 = GameRules.claimEventGift(GameSaveState(coins = 100), nowruzStart) as EconomyResult.Success
         assertEquals(220, claim1.newState.coins)
         assertTrue(GameRules.claimEventGift(claim1.newState, nowruzStart) is EconomyResult.Failure)
+
+        // Lunar sighting offset adjusts Islamic dates cleanly without modifying code
+        val mabath = IranianEventsCatalog.resolveAutoEvent(2027, 1, 6)
+        assertNotNull(mabath)
+        assertEquals("bg_eid", mabath!!.event.backgroundId)
+        assertEquals(HolidayMusicTheme.EID, mabath.event.musicTheme)
+    }
+
+    @Test
+    fun `lucky spin wheel enforces fair 4-hour cooldown and awards coins once per spin`() {
+        val t0 = 1_760_000_000_000L
+        val fresh = GameSaveState(coins = 100)
+        assertTrue(GameRules.canSpinWheel(fresh, t0))
+        assertEquals(0, GameRules.wheelRemainingMinutes(fresh, t0))
+
+        val spun = GameRules.claimWheelReward(fresh, 40, t0) as EconomyResult.Success
+        assertEquals(140, spun.newState.coins)
+        assertFalse(GameRules.canSpinWheel(spun.newState, t0 + 60_000L))
+        assertTrue(GameRules.wheelRemainingMinutes(spun.newState, t0 + 60_000L) > 200)
+        assertTrue(GameRules.claimWheelReward(spun.newState, 40, t0 + 60_000L) is EconomyResult.Failure)
+
+        // After 4 hours -> ready again!
+        val later = t0 + GameRules.WHEEL_COOLDOWN_MS
+        assertTrue(GameRules.canSpinWheel(spun.newState, later))
+        assertEquals(0, GameRules.wheelRemainingMinutes(spun.newState, later))
     }
 
     @Test
@@ -200,3 +224,4 @@ class VazhehChinGameTest {
         assertNotNull(com.vazhehchin.game.data.PersianGlossary.meaningFor("نوروز"))
     }
 }
+

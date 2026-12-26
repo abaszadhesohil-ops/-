@@ -62,6 +62,7 @@ object GameStateSerializer {
         root.put("rewardedPerfectLevels", JSONArray(state.rewardedPerfectLevels.toList()))
         root.put("tutorialCompleted", state.tutorialCompleted)
         root.put("lastDailyChallengeEpochDay", state.lastDailyChallengeEpochDay)
+        root.put("lastWheelSpinEpochMs", state.lastWheelSpinEpochMs)
         if (state.previewEventId != null) root.put("previewEventId", state.previewEventId)
 
         val eq = JSONObject()
@@ -254,6 +255,7 @@ object GameStateSerializer {
             rewardedPerfectLevels = readIntSet(root.optJSONArray("rewardedPerfectLevels")),
             tutorialCompleted = root.optBoolean("tutorialCompleted", false),
             lastDailyChallengeEpochDay = root.optLong("lastDailyChallengeEpochDay", -1L),
+            lastWheelSpinEpochMs = root.optLong("lastWheelSpinEpochMs", 0L).coerceAtLeast(0L),
             previewEventId = root.optString("previewEventId", "").ifBlank { null },
             daily = daily,
             stats = stats,

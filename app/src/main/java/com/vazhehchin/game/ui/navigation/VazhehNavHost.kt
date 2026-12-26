@@ -1,39 +1,40 @@
 package com.vazhehchin.game.ui.navigation
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import coil.compose.AsyncImage
-import com.example.R
 import com.example.ui.theme.CharcoalDeep
 import com.example.ui.theme.CharcoalSurface
+import com.example.ui.theme.CrimsonSoft
 import com.example.ui.theme.GoldBright
 import com.example.ui.theme.WarmIvory
 import com.vazhehchin.game.data.GameCatalogs
+import com.vazhehchin.game.domain.PersianNormalizer
 import com.vazhehchin.game.ui.GameViewModel
 import com.vazhehchin.game.ui.MainUiState
+import com.vazhehchin.game.ui.components.AchievementUnlockBanner
+import com.vazhehchin.game.ui.components.AnimatedTreasureChestArt
+import com.vazhehchin.game.ui.components.CelebrationConfettiEffect
 import com.vazhehchin.game.ui.components.FeedbackBannerOverlay
 import com.vazhehchin.game.ui.components.GoldButton3D
 import com.vazhehchin.game.ui.components.LuxuryCard
@@ -59,25 +60,30 @@ fun VazhehChinApp(
     viewModel: GameViewModel,
     uiState: MainUiState,
 ) {
-    if (uiState.isLoading) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(CharcoalDeep),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                CircularProgressIndicator(color = GoldBright)
-                Text(
-                    text = "در حال آماده‌سازی واژه‌چین...",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = WarmIvory,
-                )
-            }
+    AnimatedContent(
+        targetState = uiState.isLoading,
+        transitionSpec = {
+            fadeIn(tween(360)) togetherWith fadeOut(tween(280))
+        },
+        label = "loading_to_home",
+    ) { loading ->
+        if (loading) {
+            LoadingScreen(
+                progress = uiState.loadingProgress,
+                statusMessage = uiState.loadingMessage,
+                activeEvent = uiState.activeEvent,
+            )
+        } else {
+            VazhehChinMainContent(viewModel = viewModel, uiState = uiState)
         }
-        return
     }
+}
 
+@Composable
+private fun VazhehChinMainContent(
+    viewModel: GameViewModel,
+    uiState: MainUiState,
+) {
     val navController = rememberNavController()
     val reducedAnim = uiState.save.settings.reducedAnimations
 
@@ -85,9 +91,9 @@ fun VazhehChinApp(
         NavHost(
             navController = navController,
             startDestination = VazhehRoutes.HOME,
-            enterTransition = { if (reducedAnim) EnterTransition.None else fadeIn(tween(200)) },
+            enterTransition = { if (reducedAnim) EnterTransition.None else fadeIn(tween(220)) },
             exitTransition = { if (reducedAnim) ExitTransition.None else fadeOut(tween(180)) },
-            popEnterTransition = { if (reducedAnim) EnterTransition.None else fadeIn(tween(200)) },
+            popEnterTransition = { if (reducedAnim) EnterTransition.None else fadeIn(tween(220)) },
             popExitTransition = { if (reducedAnim) ExitTransition.None else fadeOut(tween(180)) },
         ) {
             composable(VazhehRoutes.HOME) {
@@ -97,14 +103,12 @@ fun VazhehChinApp(
                         viewModel.startLevel(uiState.save.lastPlayedLevel.coerceIn(1, 150))
                         navController.navigate(VazhehRoutes.PLAY)
                     },
-                    onOpenMap = { navController.navigate(VazhehRoutes.MAP) },
-                    onOpenDaily = { navController.navigate(VazhehRoutes.DAILY) },
-                    onOpenMissions = { navController.navigate(VazhehRoutes.MISSIONS) },
-                    onOpenAchievements = { navController.navigate(VazhehRoutes.ACHIEVEMENTS) },
-                    onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
-                    onOpenProfile = { navController.navigate(VazhehRoutes.PROFILE) },
                     onOpenSettings = { navController.navigate(VazhehRoutes.SETTINGS) },
-                    onOpenEvents = { navController.navigate(VazhehRoutes.EVENTS) },
+                    onOpenActiveHolidayGift = {
+                        if (uiState.canClaimActiveEventGift) {
+                            viewModel.claimActiveEventGift()
+                        }
+                    },
                 )
             }
 
@@ -118,7 +122,6 @@ fun VazhehChinApp(
                         viewModel.startDailyChallenge()
                         navController.navigate(VazhehRoutes.PLAY)
                     },
-                    onSelectPreviewEvent = viewModel::setPreviewEvent,
                 )
             }
 
@@ -149,6 +152,10 @@ fun VazhehChinApp(
                     },
                     onDismissSummary = viewModel::dismissLevelComplete,
                     onDismissTutorial = viewModel::completeTutorial,
+                    onWheelTick = viewModel::onWheelTick,
+                    onWheelStop = viewModel::onWheelStop,
+                    onClaimWheelPrize = viewModel::claimWheelPrize,
+                    onRefreshWheelClock = viewModel::refreshWheelClock,
                 )
             }
 
@@ -162,6 +169,11 @@ fun VazhehChinApp(
                         navController.navigate(VazhehRoutes.PLAY)
                     },
                     onClaimChest = viewModel::claimChest,
+                    onOpenDaily = { navController.navigate(VazhehRoutes.DAILY) },
+                    onOpenMissions = { navController.navigate(VazhehRoutes.MISSIONS) },
+                    onOpenAchievements = { navController.navigate(VazhehRoutes.ACHIEVEMENTS) },
+                    onOpenProfile = { navController.navigate(VazhehRoutes.PROFILE) },
+                    onOpenEvents = { navController.navigate(VazhehRoutes.EVENTS) },
                 )
             }
 
@@ -223,6 +235,11 @@ fun VazhehChinApp(
                     onExportBackupCode = viewModel::exportBackupCode,
                     onImportBackupCode = viewModel::importBackupCode,
                     onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                    onOpenMap = { navController.navigate(VazhehRoutes.MAP) },
+                    onOpenDaily = { navController.navigate(VazhehRoutes.DAILY) },
+                    onOpenMissions = { navController.navigate(VazhehRoutes.MISSIONS) },
+                    onOpenAchievements = { navController.navigate(VazhehRoutes.ACHIEVEMENTS) },
+                    onOpenProfile = { navController.navigate(VazhehRoutes.PROFILE) },
                 )
             }
         }
@@ -233,53 +250,60 @@ fun VazhehChinApp(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 62.dp),
+                .padding(top = 64.dp),
         )
 
-        // Chest Opened Reward Modal
+        // Animated Achievement Unlock Banner (floats above everything with special whistle SFX!)
+        AchievementUnlockBanner(
+            title = uiState.unlockedAchievementToast?.title,
+            rewardCoins = uiState.unlockedAchievementToast?.rewardCoins ?: 0,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp),
+        )
+
+        // Chest Opened Reward Modal with Animated Sunbeam Rays & Confetti
         uiState.pendingChestPopup?.let { chest ->
-            val previewPainter = if (LocalInspectionMode.current) painterResource(R.drawable.img_treasure_chest) else null
             Dialog(onDismissRequest = viewModel::dismissChestPopup) {
-                LuxuryCard(borderColor = GoldBright, backgroundColor = CharcoalSurface) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        AsyncImage(
-                            model = R.drawable.img_treasure_chest,
-                            contentDescription = stringResource(R.string.cd_chest),
-                            placeholder = previewPainter,
-                            error = previewPainter,
-                            contentScale = ContentScale.Crop,
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    CelebrationConfettiEffect(
+                        active = true,
+                        reducedAnim = reducedAnim,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                    LuxuryCard(borderColor = GoldBright, backgroundColor = CharcoalSurface) {
+                        Column(
                             modifier = Modifier
-                                .size(120.dp)
-                                .clip(RoundedCornerShape(18.dp)),
-                        )
-                        Text(
-                            text = "${chest.title} باز شد!",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = GoldBright,
-                        )
-                        Text(
-                            text = chest.rewardDescription,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = WarmIvory,
-                            textAlign = TextAlign.Center,
-                        )
-                        GoldButton3D(
-                            text = "عالی!",
-                            onClick = viewModel::dismissChestPopup,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                                .fillMaxWidth()
+                                .padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            AnimatedTreasureChestArt(size = 126.dp, reducedAnim = reducedAnim)
+                            Text(
+                                text = "${chest.title} باز شد!",
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = GoldBright,
+                            )
+                            Text(
+                                text = chest.rewardDescription,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = WarmIvory,
+                                textAlign = TextAlign.Center,
+                            )
+                            GoldButton3D(
+                                text = "عالی!",
+                                onClick = viewModel::dismissChestPopup,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Safe In-App Update Dialog (supports optional & mandatory updates + changelog + OS-confirmed install)
+        // Safe In-App Update Dialog
         val updateAvailable = uiState.updateCheckResult as? UpdateCheckResult.UpdateAvailable
         if (uiState.showUpdateDialog && updateAvailable != null) {
             val manifest = updateAvailable.manifest
@@ -319,14 +343,14 @@ fun VazhehChinApp(
                         }
                         when (dlState) {
                             is UpdateDownloadState.Downloading -> {
-                                androidx.compose.material3.LinearProgressIndicator(
+                                LinearProgressIndicator(
                                     progress = { dlState.percent / 100f },
                                     color = GoldBright,
                                     trackColor = CharcoalDeep,
                                     modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
                                 )
                                 Text(
-                                    text = "در حال دریافت و کنترل امنیت فایل: ${com.vazhehchin.game.domain.PersianNormalizer.toPersianDigits(dlState.percent)}٪",
+                                    text = "در حال دریافت و کنترل امنیت فایل: ${PersianNormalizer.toPersianDigits(dlState.percent)}٪",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = WarmIvory,
                                 )
@@ -342,7 +366,7 @@ fun VazhehChinApp(
                                 Text(
                                     text = dlState.reason,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = com.example.ui.theme.CrimsonSoft,
+                                    color = CrimsonSoft,
                                 )
                                 GoldButton3D(
                                     text = "باز کردن صفحه رسمی دانلود",
@@ -356,7 +380,7 @@ fun VazhehChinApp(
                                     onClick = { viewModel.startUpdateDownload(manifest) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                androidx.compose.material3.TextButton(
+                                TextButton(
                                     onClick = { viewModel.openOfficialUpdateUrl(manifest) },
                                     modifier = Modifier.align(Alignment.CenterHorizontally),
                                 ) {
@@ -365,7 +389,7 @@ fun VazhehChinApp(
                             }
                         }
                         if (!updateAvailable.isMandatory) {
-                            androidx.compose.material3.TextButton(
+                            TextButton(
                                 onClick = viewModel::dismissUpdateDialog,
                                 modifier = Modifier.align(Alignment.CenterHorizontally),
                             ) {

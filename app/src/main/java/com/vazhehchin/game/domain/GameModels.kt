@@ -183,6 +183,7 @@ data class GameSaveState(
     val rewardedPerfectLevels: Set<Int> = emptySet(),
     val tutorialCompleted: Boolean = false,
     val lastDailyChallengeEpochDay: Long = -1L,
+    val lastWheelSpinEpochMs: Long = 0L,
     val previewEventId: String? = null,
     val daily: DailyRewardState = DailyRewardState(),
     val stats: GameStats = GameStats(),

@@ -50,6 +50,9 @@ import com.vazhehchin.game.ui.FeedbackKind
 fun backgroundDrawableForId(backgroundId: String): Int = when (backgroundId) {
     "bg_bridge" -> R.drawable.img_bg_bridge
     "bg_castle" -> R.drawable.img_bg_castle
+    "bg_nowruz" -> R.drawable.img_bg_nowruz
+    "bg_yalda" -> R.drawable.img_bg_yalda
+    "bg_eid" -> R.drawable.img_bg_eid
     else -> R.drawable.img_bg_mountains
 }
 
@@ -57,11 +60,13 @@ fun backgroundDrawableForId(backgroundId: String): Int = when (backgroundId) {
 fun FantasyBackground(
     backgroundId: String,
     scrimAlpha: Float = 0.28f,
+    reducedAnim: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val resId = backgroundDrawableForId(backgroundId)
-    val previewPainter = if (LocalInspectionMode.current) painterResource(resId) else null
     val activeEvent = LocalActiveEvent.current
+    val effectiveBgId = activeEvent?.event?.backgroundId ?: backgroundId
+    val resId = backgroundDrawableForId(effectiveBgId)
+    val previewPainter = if (LocalInspectionMode.current) painterResource(resId) else null
     val tintBase = activeEvent?.event?.palette?.scrimTint ?: CharcoalDeep
     val sunWash = activeEvent?.event?.palette?.secondaryBright ?: GoldBright
 
@@ -88,6 +93,11 @@ fun FantasyBackground(
             modifier = Modifier
                 .fillMaxSize()
                 .background(scrimBrush)
+        )
+        // Subtle GPU-accelerated holiday particle ambiance (auto-off when no holiday or reducedAnim)
+        HolidayAmbientOverlay(
+            activeEvent = activeEvent,
+            reducedAnim = reducedAnim,
         )
         content()
     }

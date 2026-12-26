@@ -126,11 +126,16 @@ fun GamePlayScreen(
     onClaimChestFromSummary: (Int) -> Unit,
     onDismissSummary: () -> Unit,
     onDismissTutorial: () -> Unit,
+    onWheelTick: () -> Unit = {},
+    onWheelStop: () -> Unit = {},
+    onClaimWheelPrize: (Int) -> Unit = {},
+    onRefreshWheelClock: () -> Unit = {},
 ) {
     val level = uiState.activeLevel
     val prog = uiState.activeLevelProgress
     val economy = GameCatalogs.economy
     val reducedAnim = uiState.save.settings.reducedAnimations
+    var showLuckyWheel by remember { mutableStateOf(false) }
 
     if (level == null) {
         Box(
@@ -179,7 +184,11 @@ fun GamePlayScreen(
         }
     }
 
-    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.34f) {
+    FantasyBackground(
+        backgroundId = uiState.save.equipped.backgroundId,
+        scrimAlpha = 0.34f,
+        reducedAnim = reducedAnim,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -193,23 +202,43 @@ fun GamePlayScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .testTag("game_back_button")
-                        .clip(CircleShape)
-                        .background(CharcoalCard.copy(alpha = 0.9f))
-                        .border(1.dp, BronzeBorder, CircleShape),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.cd_back),
-                        tint = GoldBright,
-                    )
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .testTag("game_back_button")
+                            .clip(CircleShape)
+                            .background(CharcoalCard.copy(alpha = 0.9f))
+                            .border(1.dp, BronzeBorder, CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                            tint = GoldBright,
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenMap,
+                        modifier = Modifier
+                            .testTag("game_map_button")
+                            .clip(CircleShape)
+                            .background(CharcoalCard.copy(alpha = 0.9f))
+                            .border(1.dp, BronzeBorder, CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Map,
+                            contentDescription = stringResource(R.string.nav_map),
+                            tint = GoldBright,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
                 }
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -219,7 +248,7 @@ fun GamePlayScreen(
                         } else {
                             "مرحله ${PersianNormalizer.toPersianDigits(level.id)}"
                         },
-                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 22.sp),
+                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 21.sp),
                         color = LocalActiveEvent.current?.event?.palette?.accentBright ?: GoldBright,
                     )
                     Text(
@@ -291,7 +320,7 @@ fun GamePlayScreen(
                 }
             }
 
-            // Target Word Slots Board
+            // Target Word Slots Board + Animated Non-Obstructive Side Spinning Wheel
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -318,6 +347,26 @@ fun GamePlayScreen(
                         )
                     }
                 }
+
+                // Golden light burst fired on every correct or bonus word!
+                GoldenBurstEffect(
+                    triggerNonce = uiState.wordFoundAnimNonce,
+                    accentColor = fxColor,
+                    reducedAnim = reducedAnim,
+                )
+
+                // Elegant animated decorative/bonus side wheel (zero obstruction to gameplay!)
+                SideSpinWheelBadge(
+                    isReady = uiState.canSpinWheel,
+                    reducedAnim = reducedAnim,
+                    onClick = {
+                        onRefreshWheelClock()
+                        showLuckyWheel = true
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 2.dp, bottom = 2.dp),
+                )
             }
 
             // Live Connected Word Preview Ribbon (GPU translation for zero-lag shake!)
@@ -470,7 +519,20 @@ fun GamePlayScreen(
         }
     }
 
-    // Level Complete Dialog with Persian Glossary Word Note
+    // Lucky Side Wheel Dialog
+    if (showLuckyWheel) {
+        LuckyWheelDialog(
+            isReady = uiState.canSpinWheel,
+            remainingMinutes = uiState.wheelRemainingMinutes,
+            reducedAnim = reducedAnim,
+            onTickSound = onWheelTick,
+            onStopSound = onWheelStop,
+            onClaimPrize = onClaimWheelPrize,
+            onDismiss = { showLuckyWheel = false },
+        )
+    }
+
+    // Level Complete Dialog with Persian Glossary Word Note + Confetti Celebration
     uiState.levelCompleteSummary?.let { summary ->
         val sampleGlossaryEntry = remember(summary.levelId) {
             level.targetWords.firstNotNullOfOrNull { tw ->
@@ -480,6 +542,7 @@ fun GamePlayScreen(
         LevelCompleteDialog(
             summary = summary,
             wordNote = sampleGlossaryEntry,
+            reducedAnim = reducedAnim,
             onNextLevel = {
                 val next = summary.unlockedNextLevel
                 onDismissSummary()
@@ -862,11 +925,21 @@ private fun LetterWheel(
                         with(density) { (pos.y - nodeRadiusPx).toDp() }
                     }
 
+                    val nodeScale by animateFloatAsState(
+                        targetValue = if (isSelected && !reducedAnim) 1.12f else 1f,
+                        animationSpec = spring(dampingRatio = 0.55f, stiffness = 560f),
+                        label = "node_sel_scale",
+                    )
+
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .absoluteOffset(x = offsetXDp, y = offsetYDp)
                             .size(nodeSizeDp)
+                            .graphicsLayer {
+                                scaleX = nodeScale
+                                scaleY = nodeScale
+                            }
                             .clip(CircleShape)
                             .background(if (isSelected) palette.nodeSelectedBg else palette.nodeBg)
                             .border(
@@ -972,23 +1045,41 @@ private fun LetterWheel(
 private fun LevelCompleteDialog(
     summary: LevelCompleteSummary,
     wordNote: Pair<String, String>?,
+    reducedAnim: Boolean,
     onNextLevel: () -> Unit,
     onOpenMap: () -> Unit,
     onClaimChest: (Int) -> Unit,
 ) {
+    val popScale = remember { Animatable(if (reducedAnim) 1f else 0.80f) }
+    LaunchedEffect(summary.levelId) {
+        if (!reducedAnim) {
+            popScale.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 320f))
+        }
+    }
     Dialog(onDismissRequest = onOpenMap) {
-        LuxuryCard(
-            modifier = Modifier.fillMaxWidth(),
-            borderColor = GoldBright,
-            backgroundColor = CharcoalSurface.copy(alpha = 0.98f),
-        ) {
-            Column(
+        Box(modifier = Modifier.fillMaxWidth()) {
+            CelebrationConfettiEffect(
+                active = true,
+                reducedAnim = reducedAnim,
+                modifier = Modifier.matchParentSize(),
+            )
+            LuxuryCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .graphicsLayer {
+                        scaleX = popScale.value
+                        scaleY = popScale.value
+                    },
+                borderColor = GoldBright,
+                backgroundColor = CharcoalSurface.copy(alpha = 0.98f),
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                 Text(
                     text = "آفرین! مرحله ${PersianNormalizer.toPersianDigits(summary.levelId)} تکمیل شد",
                     style = MaterialTheme.typography.headlineLarge.copy(fontSize = 23.sp),
@@ -1105,6 +1196,7 @@ private fun LevelCompleteDialog(
                         color = WarmSand,
                     )
                 }
+            }
             }
         }
     }

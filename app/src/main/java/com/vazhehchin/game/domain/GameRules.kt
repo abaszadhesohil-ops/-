@@ -353,4 +353,34 @@ object GameRules {
     fun canClaimDailyChallenge(state: GameSaveState, todayEpochDay: Long): Boolean {
         return state.lastDailyChallengeEpochDay < todayEpochDay
     }
+
+    const val WHEEL_COOLDOWN_MS = 4L * 60L * 60L * 1000L
+
+    fun canSpinWheel(state: GameSaveState, nowEpochMs: Long): Boolean {
+        if (state.lastWheelSpinEpochMs <= 0L) return true
+        return (nowEpochMs - state.lastWheelSpinEpochMs) >= WHEEL_COOLDOWN_MS
+    }
+
+    fun wheelRemainingMinutes(state: GameSaveState, nowEpochMs: Long): Int {
+        if (canSpinWheel(state, nowEpochMs)) return 0
+        val remMs = (WHEEL_COOLDOWN_MS - (nowEpochMs - state.lastWheelSpinEpochMs)).coerceAtLeast(0L)
+        return ((remMs + 59_999L) / 60_000L).toInt()
+    }
+
+    fun claimWheelReward(state: GameSaveState, prizeCoins: Int, nowEpochMs: Long): EconomyResult {
+        if (!canSpinWheel(state, nowEpochMs)) {
+            return EconomyResult.Failure("گردونه هنوز در حال شارژ است. کمی بعد دوباره سر بزنید!")
+        }
+        val safePrize = prizeCoins.coerceIn(5, 100)
+        return EconomyResult.Success(
+            newState = state.copy(
+                coins = state.coins + safePrize,
+                lastWheelSpinEpochMs = nowEpochMs,
+                stats = state.stats.copy(totalCoinsEarned = state.stats.totalCoinsEarned + safePrize),
+            ),
+            message = "هدیه گردونه خوش‌یمن: +${PersianNormalizer.toPersianDigits(safePrize)} سکه!",
+            coinsDelta = safePrize,
+        )
+    }
 }
+
