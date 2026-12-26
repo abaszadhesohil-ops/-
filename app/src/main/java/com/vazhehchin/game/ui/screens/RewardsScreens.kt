@@ -40,7 +40,7 @@ fun DailyRewardsScreen(
     val canClaim = uiState.canClaimDailyToday
     val activeDay = GameRules.nextDailyDayNumber(uiState.save, uiState.todayEpochDay)
 
-    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.6f) {
+    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.32f) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -263,7 +263,7 @@ fun MissionsScreen(
     onOpenShop: () -> Unit,
     onClaimMission: (MissionDef) -> Unit,
 ) {
-    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.62f) {
+    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.32f) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -410,7 +410,7 @@ fun AchievementsScreen(
         GameCatalogs.getAchievementCurrentValue(it, uiState.save) >= it.target
     }
 
-    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.62f) {
+    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.32f) {
         Column(
             modifier = Modifier
                 .fillMaxSize()

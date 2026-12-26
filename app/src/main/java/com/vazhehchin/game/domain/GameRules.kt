@@ -320,4 +320,37 @@ object GameRules {
             coinsDelta = rewardDef.rewardCoins,
         )
     }
+
+    fun canClaimEventGift(state: GameSaveState, status: ActiveEventStatus?): Boolean {
+        if (status == null || status.isPreview) return false
+        return status.eventYearKey !in state.claimedEventYearKeys
+    }
+
+    fun claimEventGift(state: GameSaveState, status: ActiveEventStatus?): EconomyResult {
+        if (status == null) return EconomyResult.Failure("در حال حاضر رویداد فعالی وجود ندارد.")
+        if (status.isPreview) return EconomyResult.Failure("در حالت پیش‌نمایش امکان دریافت عیدی نیست. در تاریخ واقعی رویداد بازگردد!")
+        if (status.eventYearKey in state.claimedEventYearKeys) {
+            return EconomyResult.Failure("عیدی ${status.event.title} قبلاً دریافت شده است.")
+        }
+        val award = status.event.rewardCoins
+        return EconomyResult.Success(
+            newState = state.copy(
+                coins = state.coins + award,
+                claimedEventYearKeys = state.claimedEventYearKeys + status.eventYearKey,
+                stats = state.stats.copy(totalCoinsEarned = state.stats.totalCoinsEarned + award),
+            ),
+            message = "عیدی ${status.event.title} دریافت شد: +${PersianNormalizer.toPersianDigits(award)} سکه!",
+            coinsDelta = award,
+        )
+    }
+
+    fun dailyChallengeLevelId(todayEpochDay: Long, totalLevels: Int = 150): Int {
+        val safeTotal = totalLevels.coerceAtLeast(1)
+        val idx = ((todayEpochDay * 37L + 13L) % safeTotal).let { if (it < 0) it + safeTotal else it }
+        return idx.toInt() + 1
+    }
+
+    fun canClaimDailyChallenge(state: GameSaveState, todayEpochDay: Long): Boolean {
+        return state.lastDailyChallengeEpochDay < todayEpochDay
+    }
 }

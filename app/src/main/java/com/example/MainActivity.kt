@@ -24,7 +24,10 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            VazhehChinTheme(textScale = uiState.save.settings.textScale) {
+            VazhehChinTheme(
+                textScale = uiState.save.settings.textScale,
+                activeEvent = uiState.activeEvent,
+            ) {
                 VazhehChinApp(viewModel = viewModel, uiState = uiState)
             }
         }

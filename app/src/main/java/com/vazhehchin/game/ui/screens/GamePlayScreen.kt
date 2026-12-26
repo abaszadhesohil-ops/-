@@ -42,6 +42,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.R
 import com.example.ui.theme.*
 import com.vazhehchin.game.data.GameCatalogs
+import com.vazhehchin.game.data.PersianGlossary
 import com.vazhehchin.game.domain.PersianNormalizer
 import com.vazhehchin.game.domain.WordEntry
 import com.vazhehchin.game.ui.LevelCompleteSummary
@@ -64,48 +65,48 @@ private data class WheelThemePalette(
 private fun wheelPaletteFor(themeId: String): WheelThemePalette = when (themeId) {
     "wheel_emerald" -> WheelThemePalette(
         outerRing = SageBright,
-        baseFill = Color(0xE018251F),
-        nodeBg = Color(0xFF283B31),
+        baseFill = Color(0xCC284236),
+        nodeBg = Color(0xFFF3FBF5),
         nodeSelectedBg = SageBright,
         lineColor = SageBright,
         nodeBorder = SagePrimary,
-        letterText = WarmIvory,
+        letterText = Color(0xFF1B3025),
     )
     "wheel_amber" -> WheelThemePalette(
         outerRing = AmberGlow,
-        baseFill = Color(0xE02A1B11),
-        nodeBg = Color(0xFF422A19),
+        baseFill = Color(0xCC4A321E),
+        nodeBg = Color(0xFFFFF6E3),
         nodeSelectedBg = AmberGlow,
         lineColor = AmberGlow,
         nodeBorder = GoldPrimary,
-        letterText = WarmIvory,
+        letterText = Color(0xFF332010),
     )
     "wheel_turquoise" -> WheelThemePalette(
         outerRing = TurquoiseMist,
-        baseFill = Color(0xE0152325),
-        nodeBg = Color(0xFF21383B),
+        baseFill = Color(0xCC223E42),
+        nodeBg = Color(0xFFF0FCFB),
         nodeSelectedBg = TurquoiseMist,
         lineColor = TurquoiseMist,
         nodeBorder = GoldPrimary,
-        letterText = WarmIvory,
+        letterText = Color(0xFF162F33),
     )
     "wheel_royal" -> WheelThemePalette(
         outerRing = GoldBright,
-        baseFill = Color(0xE8221720),
-        nodeBg = Color(0xFF392333),
+        baseFill = Color(0xCC43283B),
+        nodeBg = Color(0xFFFFF4F8),
         nodeSelectedBg = GoldBright,
         lineColor = GoldBright,
         nodeBorder = GoldBright,
-        letterText = WarmIvory,
+        letterText = Color(0xFF2E1828),
     )
     else -> WheelThemePalette(
-        outerRing = GoldPrimary,
-        baseFill = Color(0xE21B1612),
-        nodeBg = CharcoalCardHigh,
-        nodeSelectedBg = GoldPrimary,
+        outerRing = GoldBright,
+        baseFill = Color(0xCC3B2D20),
+        nodeBg = Color(0xFFFFF5DF),
+        nodeSelectedBg = GoldBright,
         lineColor = GoldBright,
-        nodeBorder = GoldPrimary.copy(alpha = 0.88f),
-        letterText = WarmIvory,
+        nodeBorder = GoldPrimary,
+        letterText = Color(0xFF2A1D11),
     )
 }
 
@@ -124,6 +125,7 @@ fun GamePlayScreen(
     onNextLevel: (Int) -> Unit,
     onClaimChestFromSummary: (Int) -> Unit,
     onDismissSummary: () -> Unit,
+    onDismissTutorial: () -> Unit,
 ) {
     val level = uiState.activeLevel
     val prog = uiState.activeLevelProgress
@@ -177,7 +179,7 @@ fun GamePlayScreen(
         }
     }
 
-    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.62f) {
+    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.34f) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -212,12 +214,16 @@ fun GamePlayScreen(
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "مرحله ${PersianNormalizer.toPersianDigits(level.id)}",
-                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 23.sp),
-                        color = GoldBright,
+                        text = if (uiState.isDailyChallengeMode) {
+                            "چالش روزانه • ${PersianNormalizer.toPersianDigits(level.id)}"
+                        } else {
+                            "مرحله ${PersianNormalizer.toPersianDigits(level.id)}"
+                        },
+                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 22.sp),
+                        color = LocalActiveEvent.current?.event?.palette?.accentBright ?: GoldBright,
                     )
                     Text(
-                        text = "${zone.title} • ${level.difficulty}",
+                        text = if (uiState.isDailyChallengeMode) "پاداش ویژه: +۴۰ سکه" else "${zone.title} • ${level.difficulty}",
                         style = MaterialTheme.typography.labelSmall,
                         color = WarmSand,
                     )
@@ -229,8 +235,8 @@ fun GamePlayScreen(
             // Progress & Bonus Row
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = CharcoalDeep.copy(alpha = 0.62f),
-                border = BorderStroke(1.dp, BronzeBorder.copy(alpha = 0.45f)),
+                color = CharcoalCard.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 2.dp),
@@ -346,11 +352,57 @@ fun GamePlayScreen(
                 }
             }
 
+            // Interactive Level 1 Tutorial Banner (auto-hides once player discovers first word!)
+            val showTutorial = level.id == 1 && !uiState.save.tutorialCompleted && prog.foundTargetKeys.isEmpty() && !uiState.isDailyChallengeMode
+            val tutorialPath = remember(showTutorial, uiState.wheelOrder) {
+                if (showTutorial) {
+                    PersianNormalizer.findLetterPath("اب", uiState.wheelOrder) ?: emptyList()
+                } else emptyList()
+            }
+
+            if (showTutorial) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = WalnutWarm.copy(alpha = 0.94f),
+                    border = BorderStroke(1.2.dp, GoldBright),
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp, vertical = 2.dp)
+                        .testTag("tutorial_hint_pill"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.TouchApp,
+                            contentDescription = null,
+                            tint = GoldBright,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "انگشت را از «ا» تا «ب» بکشید تا «آب» ساخته شود!",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = WarmIvory,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        TextButton(
+                            onClick = onDismissTutorial,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.heightIn(min = 32.dp),
+                        ) {
+                            Text("بستن", style = MaterialTheme.typography.labelSmall, color = GoldBright)
+                        }
+                    }
+                }
+            }
+
             // Circular Interactive Letter Wheel — Strictly LTR coordinates so touch, Canvas lines, and visuals NEVER mirror!
             LetterWheel(
                 letters = uiState.wheelOrder,
                 selectedIndices = localSelected,
-                guidedPathIndices = uiState.guidedPathIndices,
+                guidedPathIndices = if (uiState.guidedPathIndices.isNotEmpty()) uiState.guidedPathIndices else tutorialPath,
+                showTutorialHand = showTutorial && tutorialPath.size >= 2 && localSelected.isEmpty(),
                 palette = wheelPalette,
                 reducedAnim = reducedAnim,
                 onSelectionChanged = { next ->
@@ -417,10 +469,16 @@ fun GamePlayScreen(
         }
     }
 
-    // Level Complete Dialog
+    // Level Complete Dialog with Persian Glossary Word Note
     uiState.levelCompleteSummary?.let { summary ->
+        val sampleGlossaryEntry = remember(summary.levelId) {
+            level.targetWords.firstNotNullOfOrNull { tw ->
+                PersianGlossary.meaningFor(tw.key)?.let { meaning -> tw.display to meaning }
+            }
+        }
         LevelCompleteDialog(
             summary = summary,
+            wordNote = sampleGlossaryEntry,
             onNextLevel = {
                 val next = summary.unlockedNextLevel
                 onDismissSummary()
@@ -465,7 +523,7 @@ private fun WordSlotRow(
         Brush.verticalGradient(listOf(WalnutWarm, CharcoalCardHigh))
     }
     val emptyBrush = remember {
-        Brush.verticalGradient(listOf(CharcoalCard.copy(alpha = 0.92f), CharcoalDeep.copy(alpha = 0.92f)))
+        Brush.verticalGradient(listOf(Color(0xE65C4834), Color(0xE6433425)))
     }
     val tileShape = remember { RoundedCornerShape(11.dp) }
 
@@ -496,7 +554,7 @@ private fun WordSlotRow(
                         color = when {
                             isFound -> WarmIvory.copy(alpha = 0.8f)
                             idx in revealedIndices -> GoldPrimary
-                            else -> BronzeBorder.copy(alpha = 0.7f)
+                            else -> GoldPrimary.copy(alpha = 0.68f)
                         },
                         shape = tileShape,
                     ),
@@ -583,6 +641,7 @@ private fun LetterWheel(
     letters: List<String>,
     selectedIndices: List<Int>,
     guidedPathIndices: List<Int>,
+    showTutorialHand: Boolean,
     palette: WheelThemePalette,
     reducedAnim: Boolean,
     onSelectionChanged: (List<Int>) -> Unit,
@@ -831,6 +890,33 @@ private fun LetterWheel(
                     }
                 }
 
+                    if (showTutorialHand && !reducedAnim && guidedPathIndices.size >= 2) {
+                        val handInf = rememberInfiniteTransition(label = "tutorial_hand")
+                        val t by handInf.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing), RepeatMode.Restart),
+                            label = "hand_progress",
+                        )
+                        val startPos = positions.getOrNull(guidedPathIndices.first())
+                        val endPos = positions.getOrNull(guidedPathIndices.last())
+                        if (startPos != null && endPos != null) {
+                            val hx = startPos.x + (endPos.x - startPos.x) * t
+                            val hy = startPos.y + (endPos.y - startPos.y) * t
+                            val hxDp = with(density) { hx.toDp() } - 16.dp
+                            val hyDp = with(density) { hy.toDp() } - 10.dp
+                            Icon(
+                                imageVector = Icons.Filled.TouchApp,
+                                contentDescription = null,
+                                tint = WarmIvory,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .absoluteOffset(x = hxDp, y = hyDp)
+                                    .size(34.dp),
+                            )
+                        }
+                    }
+
                 // Center Shuffle Button
                 Surface(
                     onClick = onShuffle,
@@ -859,6 +945,7 @@ private fun LetterWheel(
 @Composable
 private fun LevelCompleteDialog(
     summary: LevelCompleteSummary,
+    wordNote: Pair<String, String>?,
     onNextLevel: () -> Unit,
     onOpenMap: () -> Unit,
     onClaimChest: (Int) -> Unit,
@@ -934,6 +1021,32 @@ private fun LevelCompleteDialog(
                             color = SageBright,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         )
+                    }
+                }
+
+                // Persian Glossary Cultural Word Note
+                wordNote?.let { (word, meaning) ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CharcoalCard,
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "واژه‌نامه مرحله • «$word»",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = GoldBright,
+                            )
+                            Text(
+                                text = meaning,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarmSand,
+                            )
+                        }
                     }
                 }
 

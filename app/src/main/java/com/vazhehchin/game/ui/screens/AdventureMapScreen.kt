@@ -59,7 +59,7 @@ fun AdventureMapScreen(
         else -> "bg_castle"
     }
 
-    FantasyBackground(backgroundId = zoneBgId, scrimAlpha = 0.58f) {
+    FantasyBackground(backgroundId = zoneBgId, scrimAlpha = 0.30f) {
         Column(
             modifier = Modifier
                 .fillMaxSize()

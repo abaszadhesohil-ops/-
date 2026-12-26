@@ -5,7 +5,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +49,7 @@ object VazhehRoutes {
     const val SHOP = "shop"
     const val PROFILE = "profile"
     const val SETTINGS = "settings"
+    const val EVENTS = "events"
 }
 
 @Composable
@@ -102,6 +102,21 @@ fun VazhehChinApp(
                     onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
                     onOpenProfile = { navController.navigate(VazhehRoutes.PROFILE) },
                     onOpenSettings = { navController.navigate(VazhehRoutes.SETTINGS) },
+                    onOpenEvents = { navController.navigate(VazhehRoutes.EVENTS) },
+                )
+            }
+
+            composable(VazhehRoutes.EVENTS) {
+                EventsScreen(
+                    uiState = uiState,
+                    onBack = { navController.popBackStack() },
+                    onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
+                    onClaimEventGift = viewModel::claimActiveEventGift,
+                    onStartDailyChallenge = {
+                        viewModel.startDailyChallenge()
+                        navController.navigate(VazhehRoutes.PLAY)
+                    },
+                    onSelectPreviewEvent = viewModel::setPreviewEvent,
                 )
             }
 
@@ -131,6 +146,7 @@ fun VazhehChinApp(
                         }
                     },
                     onDismissSummary = viewModel::dismissLevelComplete,
+                    onDismissTutorial = viewModel::completeTutorial,
                 )
             }
 
@@ -202,6 +218,8 @@ fun VazhehChinApp(
                     onChangeTextScale = { scale -> viewModel.updateSettings { it.copy(textScale = scale) } },
                     onToggleReducedAnimations = { on -> viewModel.updateSettings { it.copy(reducedAnimations = on) } },
                     onResetProgress = viewModel::resetAllProgress,
+                    onExportBackupCode = viewModel::exportBackupCode,
+                    onImportBackupCode = viewModel::importBackupCode,
                 )
             }
         }

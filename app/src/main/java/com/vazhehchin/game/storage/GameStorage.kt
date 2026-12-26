@@ -50,8 +50,12 @@ object GameStateSerializer {
         root.put("claimedMissionIds", JSONArray(state.claimedMissionIds.toList()))
         root.put("claimedAchievementIds", JSONArray(state.claimedAchievementIds.toList()))
         root.put("claimedChestLevels", JSONArray(state.claimedChestLevels.toList()))
+        root.put("claimedEventYearKeys", JSONArray(state.claimedEventYearKeys.toList()))
         root.put("rewardedCompletedLevels", JSONArray(state.rewardedCompletedLevels.toList()))
         root.put("rewardedPerfectLevels", JSONArray(state.rewardedPerfectLevels.toList()))
+        root.put("tutorialCompleted", state.tutorialCompleted)
+        root.put("lastDailyChallengeEpochDay", state.lastDailyChallengeEpochDay)
+        if (state.previewEventId != null) root.put("previewEventId", state.previewEventId)
 
         val eq = JSONObject()
         eq.put("wheelThemeId", state.equipped.wheelThemeId)
@@ -178,8 +182,12 @@ object GameStateSerializer {
                 claimedMissionIds = readStringSet(root.optJSONArray("claimedMissionIds")),
                 claimedAchievementIds = readStringSet(root.optJSONArray("claimedAchievementIds")),
                 claimedChestLevels = readIntSet(root.optJSONArray("claimedChestLevels")),
+                claimedEventYearKeys = readStringSet(root.optJSONArray("claimedEventYearKeys")),
                 rewardedCompletedLevels = readIntSet(root.optJSONArray("rewardedCompletedLevels")),
                 rewardedPerfectLevels = readIntSet(root.optJSONArray("rewardedPerfectLevels")),
+                tutorialCompleted = root.optBoolean("tutorialCompleted", false),
+                lastDailyChallengeEpochDay = root.optLong("lastDailyChallengeEpochDay", -1L),
+                previewEventId = root.optString("previewEventId", "").ifBlank { null },
                 daily = daily,
                 stats = stats,
                 settings = settings,

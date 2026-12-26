@@ -1,6 +1,7 @@
 package com.vazhehchin.game.ui
 
 import android.app.Application
+import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vazhehchin.game.audio.GameSoundEngine
@@ -9,6 +10,7 @@ import com.vazhehchin.game.data.GameAssetsRepository
 import com.vazhehchin.game.data.GameCatalogs
 import com.vazhehchin.game.domain.*
 import com.vazhehchin.game.storage.DataStoreGameStorage
+import com.vazhehchin.game.storage.GameStateSerializer
 import com.vazhehchin.game.storage.GameStorageGateway
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,7 +55,9 @@ data class MainUiState(
     val banner: BannerMessage? = null,
     val levelCompleteSummary: LevelCompleteSummary? = null,
     val pendingChestPopup: TreasureChestDef? = null,
+    val isDailyChallengeMode: Boolean = false,
     val todayEpochDay: Long = currentUtcEpochDay(),
+    val todayGregorian: Triple<Int, Int, Int> = IranianCalendar.todayGregorian(),
 ) {
     val activeLevel: GameLevel?
         get() = levels.firstOrNull { it.id == activeLevelId }
@@ -63,6 +67,23 @@ data class MainUiState(
 
     val canClaimDailyToday: Boolean
         get() = GameRules.canClaimDaily(save, todayEpochDay)
+
+    val activeEvent: ActiveEventStatus?
+        get() = IranianEventsCatalog.resolveDisplayEvent(
+            previewEventId = save.previewEventId,
+            gy = todayGregorian.first,
+            gm = todayGregorian.second,
+            gd = todayGregorian.third,
+        )
+
+    val canClaimActiveEventGift: Boolean
+        get() = GameRules.canClaimEventGift(save, activeEvent)
+
+    val dailyChallengeLevelId: Int
+        get() = GameRules.dailyChallengeLevelId(todayEpochDay, levels.size.coerceAtLeast(150))
+
+    val canClaimDailyChallenge: Boolean
+        get() = GameRules.canClaimDailyChallenge(save, todayEpochDay)
 
     val claimableMissionsCount: Int
         get() = GameCatalogs.missions.count {
@@ -130,16 +151,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startLevel(levelId: Int) {
+    fun startLevel(levelId: Int, asDailyChallenge: Boolean = false) {
         val state = _uiState.value
         val level = state.levels.firstOrNull { it.id == levelId } ?: return
-        if (!GameRules.isLevelUnlocked(state.save, levelId)) {
+        if (!asDailyChallenge && !GameRules.isLevelUnlocked(state.save, levelId)) {
             showBanner("ابتدا مرحله قبل را کامل کنید!", FeedbackKind.ERROR)
             return
         }
         sound.playButtonClick()
-        val updatedSave = state.save.copy(lastPlayedLevel = levelId)
-        persistSave(updatedSave)
+        val updatedSave = if (asDailyChallenge) state.save else state.save.copy(lastPlayedLevel = levelId)
+        if (!asDailyChallenge) persistSave(updatedSave)
         _uiState.update {
             it.copy(
                 save = updatedSave,
@@ -148,7 +169,83 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 guidedPathIndices = emptyList(),
                 lastFeedbackKind = FeedbackKind.NONE,
                 levelCompleteSummary = null,
+                isDailyChallengeMode = asDailyChallenge,
             )
+        }
+    }
+
+    fun startDailyChallenge() {
+        val state = _uiState.value
+        startLevel(state.dailyChallengeLevelId, asDailyChallenge = true)
+    }
+
+    fun completeTutorial() {
+        val state = _uiState.value
+        if (state.save.tutorialCompleted) return
+        val updated = state.save.copy(tutorialCompleted = true)
+        persistSave(updated)
+        _uiState.update { it.copy(save = updated) }
+    }
+
+    fun claimActiveEventGift() {
+        val status = _uiState.value.activeEvent
+        when (val res = GameRules.claimEventGift(_uiState.value.save, status)) {
+            is EconomyResult.Success -> {
+                sound.playChestOpen()
+                haptics.success(_uiState.value.save.settings.vibrationEnabled)
+                persistSave(res.newState)
+                _uiState.update { it.copy(save = res.newState) }
+                showBanner(res.message, FeedbackKind.SUCCESS)
+            }
+            is EconomyResult.Failure -> {
+                sound.playWordWrong()
+                showBanner(res.reason, FeedbackKind.ERROR)
+            }
+        }
+    }
+
+    fun setPreviewEvent(eventId: String?) {
+        val updated = _uiState.value.save.copy(previewEventId = eventId)
+        persistSave(updated)
+        _uiState.update { it.copy(save = updated) }
+        val ev = IranianEventsCatalog.eventById(eventId)
+        if (ev != null) {
+            showBanner("پیش‌نمایش تم «${ev.title}» فعال شد.", FeedbackKind.HINT)
+        } else {
+            showBanner("تم بازی به تاریخ واقعی گوشی بازگشت.", FeedbackKind.SUCCESS)
+        }
+    }
+
+    fun exportBackupCode(): String {
+        val json = GameStateSerializer.encode(_uiState.value.save)
+        return "VZC1:" + Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+    }
+
+    fun importBackupCode(rawCode: String): Boolean {
+        val trimmed = rawCode.trim()
+        if (!trimmed.startsWith("VZC1:")) {
+            showBanner("کد پشتیبان معتبر نیست.", FeedbackKind.ERROR)
+            return false
+        }
+        return runCatching {
+            val decodedBytes = Base64.decode(trimmed.removePrefix("VZC1:"), Base64.DEFAULT)
+            val json = String(decodedBytes, Charsets.UTF_8)
+            val restored = GameStateSerializer.decode(json)
+            persistSave(restored)
+            val lvl = _uiState.value.levels.firstOrNull { it.id == restored.lastPlayedLevel }
+            _uiState.update {
+                it.copy(
+                    save = restored,
+                    activeLevelId = restored.lastPlayedLevel.coerceIn(1, it.levels.size.coerceAtLeast(1)),
+                    wheelOrder = lvl?.letters ?: it.wheelOrder,
+                )
+            }
+            sound.playAchievement()
+            showBanner("پیشرفت بازی با موفقیت بازیابی شد!", FeedbackKind.SUCCESS)
+            true
+        }.getOrElse {
+            showBanner("خطا در خواندن کد پشتیبان.", FeedbackKind.ERROR)
+            false
         }
     }
 
@@ -199,14 +296,28 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     sound.playWordCorrect()
                     haptics.success(vib)
                 }
-                persistSave(newSave)
+                val today = currentUtcEpochDay()
+                var finalSave = newSave.copy(tutorialCompleted = newSave.tutorialCompleted || (level.id == 1))
+                var totalCoinsAwarded = outcome.coinsAwarded
+                if (outcome.levelJustCompleted && state.isDailyChallengeMode &&
+                    GameRules.canClaimDailyChallenge(finalSave, today)
+                ) {
+                    val dailyBonus = 40
+                    totalCoinsAwarded += dailyBonus
+                    finalSave = finalSave.copy(
+                        coins = finalSave.coins + dailyBonus,
+                        lastDailyChallengeEpochDay = today,
+                        stats = finalSave.stats.copy(totalCoinsEarned = finalSave.stats.totalCoinsEarned + dailyBonus),
+                    )
+                }
+                persistSave(finalSave)
 
                 val prevCompleted = state.save.completedLevelsCount
-                val nowCompleted = newSave.completedLevelsCount
+                val nowCompleted = finalSave.completedLevelsCount
                 val newlyChest = if (outcome.levelJustCompleted) {
                     GameCatalogs.chests.firstOrNull {
                         it.levelMilestone in (prevCompleted + 1)..nowCompleted &&
-                            it.levelMilestone !in newSave.claimedChestLevels
+                            it.levelMilestone !in finalSave.claimedChestLevels
                     }
                 } else null
 
@@ -220,7 +331,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     LevelCompleteSummary(
                         levelId = level.id,
                         stars = outcome.starsEarned,
-                        coinsEarned = outcome.coinsAwarded,
+                        coinsEarned = totalCoinsAwarded,
                         unlockedNextLevel = outcome.unlockedLevelId,
                         newlyClaimableChest = newlyChest,
                         unlockedNewZone = unlockedZone,
@@ -229,7 +340,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
                 _uiState.update {
                     it.copy(
-                        save = newSave,
+                        save = finalSave,
                         guidedPathIndices = emptyList(),
                         lastFeedbackKind = FeedbackKind.SUCCESS,
                         lastWordFoundKey = outcome.word.key,
@@ -571,7 +682,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.save.settings.musicEnabled) {
             sound.startMusicIfNeeded()
         }
-        _uiState.update { it.copy(todayEpochDay = currentUtcEpochDay()) }
+        _uiState.update {
+            it.copy(
+                todayEpochDay = currentUtcEpochDay(),
+                todayGregorian = IranianCalendar.todayGregorian(),
+            )
+        }
     }
 
     private fun showBanner(text: String, kind: FeedbackKind) {

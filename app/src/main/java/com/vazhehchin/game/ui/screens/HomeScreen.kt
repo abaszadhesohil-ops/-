@@ -34,11 +34,14 @@ fun HomeScreen(
     onOpenShop: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenEvents: () -> Unit,
 ) {
     val currentLevelId = uiState.save.lastPlayedLevel.coerceIn(1, 150)
     val currentZone = GameCatalogs.zoneForLevel(currentLevelId)
+    val activeEvent = uiState.activeEvent
+    val eventAccent = activeEvent?.event?.palette?.accentBright ?: GoldBright
 
-    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.44f) {
+    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.22f) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -59,8 +62,8 @@ fun HomeScreen(
                 Surface(
                     onClick = onOpenProfile,
                     shape = RoundedCornerShape(50),
-                    color = CharcoalDeep.copy(alpha = 0.82f),
-                    border = BorderStroke(1.dp, BronzeBorder.copy(alpha = 0.85f)),
+                    color = CharcoalCard.copy(alpha = 0.80f),
+                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.72f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("home_profile_button"),
@@ -92,8 +95,8 @@ fun HomeScreen(
                     Surface(
                         onClick = onOpenSettings,
                         shape = CircleShape,
-                        color = CharcoalDeep.copy(alpha = 0.82f),
-                        border = BorderStroke(1.dp, BronzeBorder.copy(alpha = 0.85f)),
+                        color = CharcoalCard.copy(alpha = 0.80f),
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.72f)),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("home_settings_button"),
@@ -105,7 +108,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Filled.Settings,
                                 contentDescription = stringResource(R.string.nav_settings),
-                                tint = GoldBright,
+                                tint = eventAccent,
                                 modifier = Modifier.size(22.dp),
                             )
                         }
@@ -113,23 +116,75 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(26.dp))
+            // Active Iranian Holiday Banner (auto-appears on Nowruz, Yalda, Mab'ath, Eid, etc. and disappears afterward!)
+            if (activeEvent != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    onClick = onOpenEvents,
+                    shape = RoundedCornerShape(16.dp),
+                    color = activeEvent.event.palette.secondaryDark.copy(alpha = 0.92f),
+                    border = BorderStroke(1.4.dp, activeEvent.event.palette.accentBright),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_active_event_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = holidayIconForKey(activeEvent.event.iconKey),
+                            contentDescription = null,
+                            tint = activeEvent.event.palette.accentBright,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeEvent.event.title + if (activeEvent.isPreview) " (پیش‌نمایش)" else "",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = activeEvent.event.palette.accentBright,
+                            )
+                            Text(
+                                text = activeEvent.event.greeting,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarmIvory,
+                            )
+                        }
+                        if (uiState.canClaimActiveEventGift) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = activeEvent.event.palette.accentBright,
+                            ) {
+                                Text(
+                                    text = "عیدی!",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = CharcoalDeep,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(if (activeEvent != null) 14.dp else 24.dp))
 
             // Brand Emblem & Title
             VazhehChinEmblem()
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             // Current Level Card
             LuxuryCard(
                 modifier = Modifier.fillMaxWidth(),
-                borderColor = GoldPrimary.copy(alpha = 0.7f),
-                backgroundColor = CharcoalCard.copy(alpha = 0.82f),
+                borderColor = eventAccent.copy(alpha = 0.72f),
+                backgroundColor = CharcoalCard.copy(alpha = 0.78f),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 18.dp, vertical = 13.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -137,7 +192,7 @@ fun HomeScreen(
                         Text(
                             text = "مرحله فعلی: ${PersianNormalizer.toPersianDigits(currentLevelId)} از ۱۵۰",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = GoldBright,
+                            color = eventAccent,
                         )
                         Text(
                             text = "${currentZone.title} • ${uiState.save.completedLevelsCount} تکمیل‌شده",
@@ -164,7 +219,7 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             // Primary Raised 3D Start Button
             GoldButton3D(
@@ -175,14 +230,31 @@ fun HomeScreen(
                 },
                 onClick = onStartGame,
                 icon = Icons.Filled.PlayArrow,
-                height = 62.dp,
+                height = 60.dp,
                 modifier = Modifier.fillMaxWidth(),
                 testTag = "start_game_button",
             )
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            // Navigation Feature Grid (Clean, Balanced, Zero Clutter)
+            // Featured Row: Events & Daily Word Challenge
+            WalnutButton3D(
+                text = if (uiState.canClaimDailyChallenge) {
+                    "رویدادهای ایران و چالش روزانه (+۴۰ سکه)"
+                } else {
+                    "تقویم جشن‌ها و رویدادهای ایران"
+                },
+                onClick = onOpenEvents,
+                icon = Icons.Filled.Celebration,
+                badgeCount = (if (uiState.canClaimActiveEventGift) 1 else 0) + (if (uiState.canClaimDailyChallenge) 1 else 0),
+                highlightBorder = uiState.canClaimActiveEventGift || uiState.canClaimDailyChallenge,
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "home_events_button",
+            )
+
+            Spacer(modifier = Modifier.height(11.dp))
+
+            // Navigation Feature Grid
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -206,7 +278,7 @@ fun HomeScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(11.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -232,7 +304,7 @@ fun HomeScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(11.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -254,7 +326,7 @@ fun HomeScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }

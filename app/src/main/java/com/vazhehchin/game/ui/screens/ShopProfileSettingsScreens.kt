@@ -21,10 +21,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -48,7 +50,7 @@ fun ShopScreen(
         GameCatalogs.shopItems.filter { it.category == selectedCategory }
     }
 
-    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.62f) {
+    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.34f) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -308,7 +310,7 @@ fun ProfileScreen(
         GameCatalogs.getAchievementCurrentValue(it, save) >= it.target
     }
 
-    FantasyBackground(backgroundId = save.equipped.backgroundId, scrimAlpha = 0.6f) {
+    FantasyBackground(backgroundId = save.equipped.backgroundId, scrimAlpha = 0.32f) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -502,11 +504,18 @@ fun SettingsScreen(
     onChangeTextScale: (Float) -> Unit,
     onToggleReducedAnimations: (Boolean) -> Unit,
     onResetProgress: () -> Unit,
+    onExportBackupCode: () -> String,
+    onImportBackupCode: (String) -> Boolean,
 ) {
     val settings = uiState.save.settings
+    val clipboard = LocalClipboardManager.current
     var resetStep by remember { mutableStateOf(0) } // 0 none, 1 first confirm, 2 final confirm
+    var showBackupRestore by remember { mutableStateOf(false) }
+    var showPrivacyPolicy by remember { mutableStateOf(false) }
+    var backupCopiedHint by remember { mutableStateOf(false) }
+    var restoreInput by remember { mutableStateOf("") }
 
-    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.64f) {
+    FantasyBackground(backgroundId = uiState.save.equipped.backgroundId, scrimAlpha = 0.34f) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -592,6 +601,43 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = WarmSand,
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            WalnutButton3D(
+                                text = if (backupCopiedHint) "کپی شد ✓" else "کپی پشتیبان",
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(onExportBackupCode()))
+                                    backupCopiedHint = true
+                                },
+                                icon = Icons.Filled.ContentCopy,
+                                height = 44.dp,
+                                modifier = Modifier.weight(1f),
+                                testTag = "export_backup_button",
+                            )
+                            WalnutButton3D(
+                                text = "بازیابی کد",
+                                onClick = {
+                                    restoreInput = ""
+                                    showBackupRestore = true
+                                },
+                                icon = Icons.Filled.Restore,
+                                height = 44.dp,
+                                modifier = Modifier.weight(1f),
+                                testTag = "open_restore_button",
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showPrivacyPolicy = true },
+                            border = BorderStroke(1.dp, BronzeBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmIvory),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("privacy_policy_button"),
+                        ) {
+                            Icon(Icons.Filled.PrivacyTip, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("سیاست حریم خصوصی و اطلاعات نسخه", style = MaterialTheme.typography.labelLarge)
+                        }
                         OutlinedButton(
                             onClick = { resetStep = 1 },
                             border = BorderStroke(1.dp, CrimsonSoft),
@@ -628,6 +674,73 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showBackupRestore) {
+        AlertDialog(
+            onDismissRequest = { showBackupRestore = false },
+            containerColor = CharcoalSurface,
+            title = { Text("بازیابی پیشرفت از کد پشتیبان", color = GoldBright) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "کد پشتیبانی که قبلاً با «کپی پشتیبان» ذخیره کرده‌اید را اینجا وارد کنید:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WarmSand,
+                    )
+                    OutlinedTextField(
+                        value = restoreInput,
+                        onValueChange = { restoreInput = it },
+                        placeholder = { Text("VZC1:...") },
+                        maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = GoldBright,
+                            unfocusedBorderColor = BronzeBorder,
+                            focusedTextColor = WarmIvory,
+                            unfocusedTextColor = WarmIvory,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (onImportBackupCode(restoreInput)) {
+                            showBackupRestore = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = CharcoalDeep),
+                ) {
+                    Text("بازیابی")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBackupRestore = false }) {
+                    Text("انصراف", color = WarmSand)
+                }
+            },
+        )
+    }
+
+    if (showPrivacyPolicy) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyPolicy = false },
+            containerColor = CharcoalSurface,
+            title = { Text("سیاست حریم خصوصی واژه‌چین", color = GoldBright) },
+            text = {
+                Text(
+                    text = "بازی «واژه‌چین» کاملاً آفلاین است. هیچ اطلاعات شخصی، موقعیت مکانی، شماره تماس یا ایمیلی از شما دریافت یا به سرور خارجی ارسال نمی‌شود. تمام مراحل، سکه‌ها، آیتم‌های فروشگاه و تنظیمات تنها به‌صورت محلی روی حافظه گوشی شما ذخیره می‌شوند و هر زمان بخواهید می‌توانید از طریق همین صفحه از آن‌ها پشتیبان بگیرید یا پاک‌سازی کنید.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = WarmIvory,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacyPolicy = false }) {
+                    Text("متوجه شدم", color = GoldBright)
+                }
+            },
+        )
     }
 
     if (resetStep == 1) {

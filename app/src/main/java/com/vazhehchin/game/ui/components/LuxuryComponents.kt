@@ -56,22 +56,25 @@ fun backgroundDrawableForId(backgroundId: String): Int = when (backgroundId) {
 @Composable
 fun FantasyBackground(
     backgroundId: String,
-    scrimAlpha: Float = 0.56f,
+    scrimAlpha: Float = 0.28f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val resId = backgroundDrawableForId(backgroundId)
     val previewPainter = if (LocalInspectionMode.current) painterResource(resId) else null
+    val activeEvent = LocalActiveEvent.current
+    val tintBase = activeEvent?.event?.palette?.scrimTint ?: CharcoalDeep
+    val sunWash = activeEvent?.event?.palette?.secondaryBright ?: GoldBright
 
-    val scrimBrush = remember(scrimAlpha) {
+    val scrimBrush = remember(scrimAlpha, tintBase, sunWash) {
         Brush.verticalGradient(
-            0f to CharcoalDeep.copy(alpha = (scrimAlpha + 0.16f).coerceAtMost(0.92f)),
-            0.42f to CharcoalDeep.copy(alpha = scrimAlpha * 0.65f),
-            0.78f to CharcoalDeep.copy(alpha = scrimAlpha + 0.14f),
-            1f to CharcoalDeep.copy(alpha = (scrimAlpha + 0.30f).coerceAtMost(0.95f)),
+            0f to sunWash.copy(alpha = 0.14f),
+            0.28f to tintBase.copy(alpha = (scrimAlpha * 0.55f).coerceAtMost(0.45f)),
+            0.68f to tintBase.copy(alpha = (scrimAlpha * 0.90f).coerceAtMost(0.58f)),
+            1f to tintBase.copy(alpha = (scrimAlpha + 0.18f).coerceAtMost(0.68f)),
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(CharcoalDeep)) {
+    Box(modifier = Modifier.fillMaxSize().background(tintBase)) {
         AsyncImage(
             model = resId,
             contentDescription = stringResource(R.string.cd_background),
@@ -80,7 +83,7 @@ fun FantasyBackground(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        // Atmospheric charcoal vignette for crisp contrast & luxury depth
+        // Bright sunlit atmospheric glaze tinted gently by active Iranian celebration
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -100,6 +103,12 @@ fun GoldButton3D(
     icon: ImageVector? = null,
     testTag: String? = null,
 ) {
+    val activeEvent = LocalActiveEvent.current?.event?.palette
+    val btnBright = activeEvent?.accentBright ?: GoldBright
+    val btnPrimary = activeEvent?.accentPrimary ?: GoldPrimary
+    val btnDeep = activeEvent?.accentDeep ?: GoldDeep
+    val btnEdge = if (activeEvent != null) activeEvent.accentDeep.copy(alpha = 0.72f) else GoldDarkEdge
+
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val pressOffset by animateDpAsState(
@@ -114,7 +123,7 @@ fun GoldButton3D(
             .height(height + 4.dp)
             .let { if (testTag != null) it.testTag(testTag) else it }
             .clip(shape)
-            .background(if (enabled) GoldDarkEdge else Color(0xFF28231E))
+            .background(if (enabled) btnEdge else Color(0xFF28231E))
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = WarmIvory.copy(alpha = 0.35f)),
@@ -130,7 +139,7 @@ fun GoldButton3D(
                 .clip(shape)
                 .background(
                     if (enabled) {
-                        Brush.verticalGradient(listOf(GoldBright, GoldPrimary, GoldDeep))
+                        Brush.verticalGradient(listOf(btnBright, btnPrimary, btnDeep))
                     } else {
                         Brush.verticalGradient(listOf(LockedStone, Color(0xFF24201C)))
                     }
@@ -196,7 +205,7 @@ fun WalnutButton3D(
                 .fillMaxWidth()
                 .height(height + 3.dp)
                 .clip(shape)
-                .background(Color(0xFF1A120C)),
+                .background(Color(0xFF2B1F14)),
         )
         Box(
             modifier = Modifier
@@ -205,11 +214,11 @@ fun WalnutButton3D(
                 .offset(y = pressOffset)
                 .clip(shape)
                 .background(
-                    Brush.verticalGradient(listOf(WalnutWarm.copy(alpha = 0.94f), CharcoalCard.copy(alpha = 0.96f)))
+                    Brush.verticalGradient(listOf(WalnutWarm.copy(alpha = 0.92f), CharcoalCard.copy(alpha = 0.92f)))
                 )
                 .border(
                     width = if (highlightBorder) 1.5.dp else 1.dp,
-                    color = if (highlightBorder) GoldPrimary else BronzeBorder.copy(alpha = 0.85f),
+                    color = if (highlightBorder) GoldBright else BronzeBorder.copy(alpha = 0.85f),
                     shape = shape,
                 )
                 .clickable(
@@ -267,8 +276,8 @@ fun WalnutButton3D(
 fun LuxuryCard(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(20.dp),
-    borderColor: Color = BronzeBorder.copy(alpha = 0.72f),
-    backgroundColor: Color = CharcoalCard.copy(alpha = 0.90f),
+    borderColor: Color = BronzeBorder.copy(alpha = 0.78f),
+    backgroundColor: Color = CharcoalCard.copy(alpha = 0.86f),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(

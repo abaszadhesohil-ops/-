@@ -158,4 +158,45 @@ class VazhehChinGameTest {
         val cr = GameRules.claimChest(ar.newState, c10) as EconomyResult.Success
         assertTrue(GameRules.claimChest(cr.newState, c10) is EconomyResult.Failure)
     }
+
+    @Test
+    fun `iranian holidays activate on exact dates and revert afterward`() {
+        // 2026-03-21 == 1405-01-01 (Nowruz Day 1)
+        val nowruzStart = IranianEventsCatalog.activeEventForDate(2026, 3, 21)
+        assertNotNull(nowruzStart)
+        assertEquals("nowruz", nowruzStart!!.event.id)
+        assertFalse(nowruzStart.isPreview)
+
+        // 2026-04-03 == 1405-01-14 (Day after Nowruz 13) -> MUST auto-revert to null!
+        val afterNowruz = IranianEventsCatalog.activeEventForDate(2026, 4, 3)
+        assertNull(afterNowruz)
+
+        // 2026-12-21 == 1405-09-30 (Yalda Night)
+        val yalda = IranianEventsCatalog.activeEventForDate(2026, 12, 21)
+        assertNotNull(yalda)
+        assertEquals("yalda", yalda!!.event.id)
+
+        // 2026-12-22 == 1405-10-01 (Day after Yalda) -> MUST auto-revert to null!
+        val afterYalda = IranianEventsCatalog.activeEventForDate(2026, 12, 22)
+        assertNull(afterYalda)
+
+        // Claiming event eidi works once per year, blocked in preview mode
+        val preview = IranianEventsCatalog.resolveDisplayEvent("nowruz", 2026, 12, 22)
+        assertNotNull(preview)
+        assertTrue(preview!!.isPreview)
+        assertTrue(GameRules.claimEventGift(GameSaveState(), preview) is EconomyResult.Failure)
+
+        val claim1 = GameRules.claimEventGift(GameSaveState(coins = 100), nowruzStart) as EconomyResult.Success
+        assertEquals(220, claim1.newState.coins)
+        assertTrue(GameRules.claimEventGift(claim1.newState, nowruzStart) is EconomyResult.Failure)
+    }
+
+    @Test
+    fun `daily challenge id stays inside 1 to 150 and glossary returns real meanings`() {
+        val id = GameRules.dailyChallengeLevelId(20500L, 150)
+        assertTrue(id in 1..150)
+        assertEquals(id, GameRules.dailyChallengeLevelId(20500L, 150))
+        assertNotNull(com.vazhehchin.game.data.PersianGlossary.meaningFor("آب"))
+        assertNotNull(com.vazhehchin.game.data.PersianGlossary.meaningFor("نوروز"))
+    }
 }
