@@ -9,9 +9,13 @@ import com.vazhehchin.game.audio.HapticHelper
 import com.vazhehchin.game.data.GameAssetsRepository
 import com.vazhehchin.game.data.GameCatalogs
 import com.vazhehchin.game.domain.*
+import com.vazhehchin.game.storage.AndroidKeystoreSigner
 import com.vazhehchin.game.storage.DataStoreGameStorage
 import com.vazhehchin.game.storage.GameStateSerializer
 import com.vazhehchin.game.storage.GameStorageGateway
+import com.vazhehchin.game.storage.SignedBackupCodec
+import com.vazhehchin.game.store.CoinStoreGateway
+import com.vazhehchin.game.store.UnconfiguredCoinStoreGateway
 import com.vazhehchin.game.update.AppUpdateManager
 import com.vazhehchin.game.update.AppUpdateManifest
 import com.vazhehchin.game.update.UpdateCheckResult
@@ -81,7 +85,7 @@ data class MainUiState(
         get() = save.levelProgress[activeLevelId] ?: LevelProgress(levelId = activeLevelId)
 
     val canClaimDailyToday: Boolean
-        get() = GameRules.canClaimDaily(save, todayEpochDay)
+        get() = GameRules.canClaimDaily(save, todayEpochDay, nowEpochMs)
 
     /** 100% automatic Iranian calendar holiday theme (no manual override buttons). */
     val activeEvent: ActiveEventStatus?
@@ -92,13 +96,16 @@ data class MainUiState(
         )
 
     val canClaimActiveEventGift: Boolean
-        get() = GameRules.canClaimEventGift(save, activeEvent)
+        get() = GameRules.canClaimEventGift(save, activeEvent, nowEpochMs)
 
     val dailyChallengeLevelId: Int
         get() = GameRules.dailyChallengeLevelId(todayEpochDay, levels.size.coerceAtLeast(150))
 
     val canClaimDailyChallenge: Boolean
-        get() = GameRules.canClaimDailyChallenge(save, todayEpochDay)
+        get() = GameRules.canClaimDailyChallenge(save, todayEpochDay, nowEpochMs)
+
+    val clockAnomalyDetected: Boolean
+        get() = GameRules.isClockRolledBack(save, nowEpochMs)
 
     val canSpinWheel: Boolean
         get() = GameRules.canSpinWheel(save, nowEpochMs)
@@ -131,6 +138,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val sound = GameSoundEngine(application)
     private val haptics = HapticHelper(application)
     private val saveMutex = Mutex()
+    val storeGateway: CoinStoreGateway = UnconfiguredCoinStoreGateway()
 
     private var dictionary: Set<String> = emptySet()
     private var messageCounter = 1L
@@ -153,8 +161,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(loadingProgress = 0.38f, loadingMessage = "آماده‌سازی ۱۵۰ مرحله و ۷ مسیر...") }
             val levels = withContext(Dispatchers.IO) { assetsRepo.loadLevels() }
 
-            _uiState.update { it.copy(loadingProgress = 0.62f, loadingMessage = "بازیابی پیشرفت و دستاوردهای شما...") }
-            val saved = withContext(Dispatchers.IO) { storage.loadState() }
+            _uiState.update { it.copy(loadingProgress = 0.62f, loadingMessage = "بررسی صحت و بازیابی پیشرفت شما...") }
+            val loaded = withContext(Dispatchers.IO) { storage.loadState() }
+            val nowMs = System.currentTimeMillis()
+            val saved = GameRules.observeClock(loaded, nowMs)
+            if (saved !== loaded) {
+                withContext(Dispatchers.IO) { storage.saveState(saved) }
+            }
 
             _uiState.update { it.copy(loadingProgress = 0.82f, loadingMessage = "کوک کردن ساز و نوای ایرانی...") }
             sound.warmUp()
@@ -176,7 +189,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     wheelOrder = activeLvl?.letters ?: emptyList(),
                     todayEpochDay = currentUtcEpochDay(),
                     todayGregorian = todayG,
-                    nowEpochMs = System.currentTimeMillis(),
+                    nowEpochMs = nowMs,
                 )
             }
             // Brief frame allow for smooth progress bar completion before crossfade (not a fake wait!)
@@ -295,12 +308,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun claimActiveEventGift() {
         val status = _uiState.value.activeEvent
-        when (val res = GameRules.claimEventGift(_uiState.value.save, status)) {
+        val now = System.currentTimeMillis()
+        when (val res = GameRules.claimEventGift(_uiState.value.save, status, now)) {
             is EconomyResult.Success -> {
                 sound.playChestOpen()
                 haptics.success(_uiState.value.save.settings.vibrationEnabled)
                 persistSave(res.newState)
-                _uiState.update { it.copy(save = res.newState) }
+                _uiState.update { it.copy(save = res.newState, nowEpochMs = now) }
                 showBanner(res.message, FeedbackKind.SUCCESS)
             }
             is EconomyResult.Failure -> {
@@ -320,12 +334,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         haptics.success(_uiState.value.save.settings.vibrationEnabled)
     }
 
-    fun claimWheelPrize(prizeCoins: Int) {
+    fun claimWheelPrizeByIndex(sectorIndex: Int) {
         val now = System.currentTimeMillis()
         val prevSave = _uiState.value.save
-        when (val res = GameRules.claimWheelReward(prevSave, prizeCoins, now)) {
+        when (val res = GameRules.claimWheelRewardByIndex(prevSave, sectorIndex, now)) {
             is EconomyResult.Success -> {
-                if (prizeCoins >= 40) sound.playSpecialWhistle() else sound.playCoin()
+                if (res.coinsDelta >= 40) sound.playSpecialWhistle() else sound.playCoin()
                 persistSave(res.newState)
                 _uiState.update { it.copy(save = res.newState, nowEpochMs = now) }
                 showBanner(res.message, FeedbackKind.BONUS)
@@ -338,47 +352,58 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun claimWheelPrize(prizeCoins: Int) {
+        val idx = GameRules.WHEEL_PRIZES.indexOf(prizeCoins)
+        if (idx >= 0) claimWheelPrizeByIndex(idx)
+    }
+
     fun refreshWheelClock() {
-        _uiState.update { it.copy(nowEpochMs = System.currentTimeMillis()) }
+        val now = System.currentTimeMillis()
+        val current = _uiState.value.save
+        val updated = GameRules.observeClock(current, now)
+        if (updated !== current) persistSave(updated)
+        _uiState.update { it.copy(save = updated, nowEpochMs = now) }
     }
 
     fun exportBackupCode(): String {
         val json = GameStateSerializer.encode(_uiState.value.save)
-        return "VZC2:" + Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val signed = SignedBackupCodec.encode(json, AndroidKeystoreSigner)
+        return signed ?: ""
     }
 
     fun importBackupCode(rawCode: String): Boolean {
-        val trimmed = rawCode.trim()
-        val payload = when {
-            trimmed.startsWith("VZC2:") -> trimmed.removePrefix("VZC2:")
-            trimmed.startsWith("VZC1:") -> trimmed.removePrefix("VZC1:")
-            else -> {
-                showBanner("کد پشتیبان معتبر نیست.", FeedbackKind.ERROR)
-                return false
+        return when (val decoded = SignedBackupCodec.decode(rawCode, AndroidKeystoreSigner)) {
+            is SignedBackupCodec.DecodeResult.LegacyUnsignedRejected -> {
+                showBanner("کدهای پشتیبان قدیمی بدون امضای امنیتی پذیرفته نمی‌شوند.", FeedbackKind.ERROR)
+                false
             }
-        }
-        return runCatching {
-            val decodedBytes = Base64.decode(payload, Base64.DEFAULT)
-            val json = String(decodedBytes, Charsets.UTF_8)
-            val restored = GameStateSerializer.decodeStrict(json) ?: run {
-                showBanner("کد پشتیبان آسیب‌دیده است؛ اطلاعات فعلی شما حفظ شد.", FeedbackKind.ERROR)
-                return false
+            is SignedBackupCodec.DecodeResult.InvalidSignature -> {
+                showBanner("امضای امنیتی کد پشتیبان نامعتبر است یا تغییر داده شده؛ اطلاعات شما دست‌نخورده ماند.", FeedbackKind.ERROR)
+                false
             }
-            persistSave(restored)
-            val lvl = _uiState.value.levels.firstOrNull { it.id == restored.lastPlayedLevel }
-            _uiState.update {
-                it.copy(
-                    save = restored,
-                    activeLevelId = restored.lastPlayedLevel.coerceIn(1, it.levels.size.coerceAtLeast(1)),
-                    wheelOrder = lvl?.letters ?: it.wheelOrder,
-                )
+            is SignedBackupCodec.DecodeResult.Malformed -> {
+                showBanner("ساختار کد پشتیبان معتبر نیست.", FeedbackKind.ERROR)
+                false
             }
-            sound.playAchievement()
-            showBanner("پیشرفت بازی با موفقیت بازیابی شد!", FeedbackKind.SUCCESS)
-            true
-        }.getOrElse {
-            showBanner("خطا در خواندن کد پشتیبان؛ اطلاعات فعلی شما دست‌نخورده ماند.", FeedbackKind.ERROR)
-            false
+            is SignedBackupCodec.DecodeResult.Valid -> {
+                val restored = GameStateSerializer.decodeStrict(decoded.jsonPayload) ?: run {
+                    showBanner("کد پشتیبان آسیب‌دیده است؛ اطلاعات فعلی شما حفظ شد.", FeedbackKind.ERROR)
+                    return false
+                }
+                val safeRestored = GameRules.observeClock(restored, System.currentTimeMillis())
+                persistSave(safeRestored)
+                val lvl = _uiState.value.levels.firstOrNull { it.id == safeRestored.lastPlayedLevel }
+                _uiState.update {
+                    it.copy(
+                        save = safeRestored,
+                        activeLevelId = safeRestored.lastPlayedLevel.coerceIn(1, it.levels.size.coerceAtLeast(1)),
+                        wheelOrder = lvl?.letters ?: it.wheelOrder,
+                    )
+                }
+                sound.playAchievement()
+                showBanner("پیشرفت بازی با تأیید امضای امنیتی بازیابی شد!", FeedbackKind.SUCCESS)
+                true
+            }
         }
     }
 
@@ -422,10 +447,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         when (outcome) {
             is WordSubmitOutcome.TargetFound -> {
                 val nowMs = System.currentTimeMillis()
-                val nextCombo = if (state.lastWordTimestampMs > 0L && (nowMs - state.lastWordTimestampMs) <= 12_000L) {
-                    (state.comboCount + 1).coerceAtMost(5)
+                val nextCombo = if (state.lastWordTimestampMs > 0L && (nowMs - state.lastWordTimestampMs) in 0L..GameRules.COMBO_WINDOW_MS) {
+                    (state.comboCount + 1).coerceAtMost(GameRules.MAX_COMBO_LEVEL)
                 } else 1
-                val comboBonus = if (nextCombo >= 2) (nextCombo - 1) * 3 else 0
+                val comboBonus = GameRules.computeComboBonus(nextCombo)
 
                 val vib = state.save.settings.vibrationEnabled
                 if (outcome.levelJustCompleted) {
@@ -444,19 +469,19 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 if (comboBonus > 0) {
                     totalCoinsAwarded += comboBonus
                     finalSave = finalSave.copy(
-                        coins = finalSave.coins + comboBonus,
-                        stats = finalSave.stats.copy(totalCoinsEarned = finalSave.stats.totalCoinsEarned + comboBonus),
+                        coins = GameRules.safeAddCoins(finalSave.coins, comboBonus),
+                        stats = finalSave.stats.copy(totalCoinsEarned = GameRules.safeAddCoins(finalSave.stats.totalCoinsEarned, comboBonus)),
                     )
                 }
                 if (outcome.levelJustCompleted && state.isDailyChallengeMode &&
-                    GameRules.canClaimDailyChallenge(finalSave, today)
+                    GameRules.canClaimDailyChallenge(finalSave, today, nowMs)
                 ) {
                     val dailyBonus = 40
                     totalCoinsAwarded += dailyBonus
                     finalSave = finalSave.copy(
-                        coins = finalSave.coins + dailyBonus,
+                        coins = GameRules.safeAddCoins(finalSave.coins, dailyBonus),
                         lastDailyChallengeEpochDay = today,
-                        stats = finalSave.stats.copy(totalCoinsEarned = finalSave.stats.totalCoinsEarned + dailyBonus),
+                        stats = finalSave.stats.copy(totalCoinsEarned = GameRules.safeAddCoins(finalSave.stats.totalCoinsEarned, dailyBonus)),
                     )
                 }
                 persistSave(finalSave)
@@ -506,7 +531,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (outcome.levelJustCompleted) {
-                    // Play signature joyful whistle chime on milestone every 5 levels!
                     if (level.id % 5 == 0) sound.playSpecialWhistle()
                 } else if (nextCombo >= 2) {
                     showBanner(
@@ -521,14 +545,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
             is WordSubmitOutcome.BonusFound -> {
                 val nowMs = System.currentTimeMillis()
-                val nextCombo = if (state.lastWordTimestampMs > 0L && (nowMs - state.lastWordTimestampMs) <= 12_000L) {
-                    (state.comboCount + 1).coerceAtMost(5)
+                val nextCombo = if (state.lastWordTimestampMs > 0L && (nowMs - state.lastWordTimestampMs) in 0L..GameRules.COMBO_WINDOW_MS) {
+                    (state.comboCount + 1).coerceAtMost(GameRules.MAX_COMBO_LEVEL)
                 } else 1
-                val comboBonus = if (nextCombo >= 2) (nextCombo - 1) * 3 else 0
+                val comboBonus = GameRules.computeComboBonus(nextCombo)
                 val finalSave = if (comboBonus > 0) {
                     newSave.copy(
-                        coins = newSave.coins + comboBonus,
-                        stats = newSave.stats.copy(totalCoinsEarned = newSave.stats.totalCoinsEarned + comboBonus),
+                        coins = GameRules.safeAddCoins(newSave.coins, comboBonus),
+                        stats = newSave.stats.copy(totalCoinsEarned = GameRules.safeAddCoins(newSave.stats.totalCoinsEarned, comboBonus)),
                     )
                 } else newSave
                 val gainedTotal = outcome.coinsAwarded + comboBonus
@@ -647,18 +671,33 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             levelProgress = afterSpend.levelProgress + (level.id to preHintProg),
             stats = afterSpend.stats.copy(totalHintsUsed = afterSpend.stats.totalHintsUsed + 1),
         )
-        val (newSave, outcome) = GameRules.evaluateWord(preState, level, unfound.key, dictionary)
-        persistSave(newSave)
-
+        val (baseNewSave, outcome) = GameRules.evaluateWord(preState, level, unfound.key, dictionary)
         val completedNow = (outcome as? WordSubmitOutcome.TargetFound)?.levelJustCompleted == true
+        val nowMs = System.currentTimeMillis()
+        val today = currentUtcEpochDay()
+        var finalSave = baseNewSave
+        var coinsAwarded = (outcome as? WordSubmitOutcome.TargetFound)?.coinsAwarded ?: 0
+        if (completedNow && state.isDailyChallengeMode &&
+            GameRules.canClaimDailyChallenge(finalSave, today, nowMs)
+        ) {
+            val dailyBonus = 40
+            coinsAwarded += dailyBonus
+            finalSave = finalSave.copy(
+                coins = GameRules.safeAddCoins(finalSave.coins, dailyBonus),
+                lastDailyChallengeEpochDay = today,
+                stats = finalSave.stats.copy(totalCoinsEarned = GameRules.safeAddCoins(finalSave.stats.totalCoinsEarned, dailyBonus)),
+            )
+        }
+        persistSave(finalSave)
+
         if (completedNow) {
             sound.playLevelComplete()
             val tf = outcome as WordSubmitOutcome.TargetFound
             val prevCompleted = state.save.completedLevelsCount
-            val nowCompleted = newSave.completedLevelsCount
+            val nowCompleted = finalSave.completedLevelsCount
             val newlyChest = GameCatalogs.chests.firstOrNull {
                 it.levelMilestone in (prevCompleted + 1)..nowCompleted &&
-                    it.levelMilestone !in newSave.claimedChestLevels
+                    it.levelMilestone !in finalSave.claimedChestLevels
             }
             val unlockedZone = tf.unlockedLevelId?.let { nextId ->
                 val p = GameCatalogs.zoneForLevel(level.id)
@@ -667,30 +706,34 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
             _uiState.update {
                 it.copy(
-                    save = newSave,
+                    save = finalSave,
                     guidedPathIndices = emptyList(),
+                    comboCount = 0,
+                    lastWordTimestampMs = 0L,
                     wordFoundAnimNonce = it.wordFoundAnimNonce + 1,
                     levelCompleteSummary = LevelCompleteSummary(
                         levelId = level.id,
                         stars = tf.starsEarned,
-                        coinsEarned = tf.coinsAwarded,
+                        coinsEarned = coinsAwarded,
                         unlockedNextLevel = tf.unlockedLevelId,
                         newlyClaimableChest = newlyChest,
                         unlockedNewZone = unlockedZone,
                     ),
                 )
             }
+            checkNewlyUnlockedAchievement(state.save, finalSave)
         } else {
             sound.playWordCorrect()
             _uiState.update {
                 it.copy(
-                    save = newSave,
+                    save = finalSave,
                     guidedPathIndices = emptyList(),
                     lastWordFoundKey = unfound.key,
                     wordFoundAnimNonce = it.wordFoundAnimNonce + 1,
                 )
             }
             showBanner("کلمه «${unfound.display}» آشکار شد!", FeedbackKind.HINT)
+            checkNewlyUnlockedAchievement(state.save, finalSave)
         }
     }
 
@@ -734,12 +777,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun claimDailyReward() {
         val today = currentUtcEpochDay()
-        when (val res = GameRules.claimDailyReward(_uiState.value.save, today)) {
+        val nowMs = System.currentTimeMillis()
+        when (val res = GameRules.claimDailyReward(_uiState.value.save, today, nowMs)) {
             is EconomyResult.Success -> {
                 sound.playCoin()
                 haptics.success(_uiState.value.save.settings.vibrationEnabled)
                 persistSave(res.newState)
-                _uiState.update { it.copy(save = res.newState, todayEpochDay = today) }
+                _uiState.update { it.copy(save = res.newState, todayEpochDay = today, nowEpochMs = nowMs) }
                 showBanner(res.message, FeedbackKind.SUCCESS)
             }
             is EconomyResult.Failure -> {
@@ -889,11 +933,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.save.settings.musicEnabled) {
             sound.startMusicIfNeeded()
         }
+        val nowMs = System.currentTimeMillis()
+        val current = _uiState.value.save
+        val updated = GameRules.observeClock(current, nowMs)
+        if (updated !== current) persistSave(updated)
         _uiState.update {
             it.copy(
+                save = updated,
                 todayEpochDay = currentUtcEpochDay(),
                 todayGregorian = todayG,
-                nowEpochMs = System.currentTimeMillis(),
+                nowEpochMs = nowMs,
             )
         }
     }

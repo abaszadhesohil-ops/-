@@ -184,6 +184,10 @@ data class GameSaveState(
     val tutorialCompleted: Boolean = false,
     val lastDailyChallengeEpochDay: Long = -1L,
     val lastWheelSpinEpochMs: Long = 0L,
+    val lastWheelSpinEpochDay: Long = -1L,
+    val wheelSpinCountToday: Int = 0,
+    val maxSeenEpochMs: Long = 0L,
+    val processedTransactionIds: Set<String> = emptySet(),
     val previewEventId: String? = null,
     val daily: DailyRewardState = DailyRewardState(),
     val stats: GameStats = GameStats(),
@@ -216,6 +220,6 @@ data class GameSaveState(
         }
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 2
+        const val CURRENT_SCHEMA_VERSION = 3
     }
 }

@@ -172,6 +172,7 @@ private fun VazhehChinMainContent(
                     onWheelTick = viewModel::onWheelTick,
                     onWheelStop = viewModel::onWheelStop,
                     onClaimWheelPrize = viewModel::claimWheelPrize,
+                    onClaimWheelSector = viewModel::claimWheelPrizeByIndex,
                     onRefreshWheelClock = viewModel::refreshWheelClock,
                     onPlayScrollSound = viewModel::playScrollOpenSound,
                 )

@@ -63,6 +63,12 @@ object AppUpdateManager {
     const val DEFAULT_MANIFEST_URL = "https://raw.githubusercontent.com/abaszadhesohil/vazhehchin/main/version.json"
     private const val TIMEOUT_MS = 4500
     private const val DOWNLOAD_TIMEOUT_MS = 20_000
+    private const val MAX_APK_BYTES = 150L * 1024L * 1024L
+
+    fun isValidSha256(hex: String): Boolean {
+        val clean = hex.trim().lowercase()
+        return clean.length == 64 && clean.all { it in '0'..'9' || it in 'a'..'f' }
+    }
 
     fun currentVersionCode(): Int = BuildConfig.VERSION_CODE
     fun currentVersionName(): String = BuildConfig.VERSION_NAME
@@ -174,6 +180,9 @@ object AppUpdateManager {
         if (!isSafeHttpsUrl(manifest.downloadUrl)) {
             return@withContext UpdateDownloadState.Failed("نشانی دانلود رسمی امن (HTTPS) نیست.")
         }
+        if (!isValidSha256(manifest.sha256)) {
+            return@withContext UpdateDownloadState.Failed("کد تأیید امنیت فایل (SHA-256) در مانیفست ثبت نشده یا نامعتبر است.")
+        }
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, "vazhehchin-v${manifest.versionCode}.apk")
         val tmp = File(dir, "vazhehchin-v${manifest.versionCode}.tmp")
@@ -190,7 +199,13 @@ object AppUpdateManager {
                 if (conn.responseCode !in 200..299) {
                     return@withContext UpdateDownloadState.Failed("دریافت فایل APK ناموفق بود (کد ${conn.responseCode}).")
                 }
+                if (!isSafeHttpsUrl(conn.url.toString())) {
+                    return@withContext UpdateDownloadState.Failed("تغییر مسیر دانلود ناامن شناسایی شد و لغو گردید.")
+                }
                 val totalBytes = conn.contentLengthLong.coerceAtLeast(0L)
+                if (totalBytes > MAX_APK_BYTES) {
+                    return@withContext UpdateDownloadState.Failed("حجم فایل دریافتی خارج از محدوده مجاز است.")
+                }
                 var copied = 0L
                 val digest = MessageDigest.getInstance("SHA-256")
                 conn.inputStream.use { input ->
@@ -199,9 +214,13 @@ object AppUpdateManager {
                         while (true) {
                             val n = input.read(buf)
                             if (n <= 0) break
+                            copied += n
+                            if (copied > MAX_APK_BYTES) {
+                                tmp.delete()
+                                return@withContext UpdateDownloadState.Failed("حجم فایل دریافتی از سقف مجاز فراتر رفت.")
+                            }
                             output.write(buf, 0, n)
                             digest.update(buf, 0, n)
-                            copied += n
                             if (totalBytes > 0L) {
                                 onProgress(((copied * 100L) / totalBytes).toInt().coerceIn(0, 100))
                             }
@@ -209,7 +228,7 @@ object AppUpdateManager {
                     }
                 }
                 val computedSha = digest.digest().joinToString("") { "%02x".format(it) }
-                if (manifest.sha256.isNotBlank() && !computedSha.equals(manifest.sha256, ignoreCase = true)) {
+                if (!computedSha.equals(manifest.sha256.trim(), ignoreCase = true)) {
                     tmp.delete()
                     return@withContext UpdateDownloadState.Failed("کنترل امنیت فایل (SHA-256) ناموفق بود؛ فایل حذف شد.")
                 }

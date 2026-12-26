@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.ui.theme.*
+import com.vazhehchin.game.domain.GameRules
 import com.vazhehchin.game.domain.PersianNormalizer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -42,7 +43,7 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
 
-val LuckyWheelPrizes = listOf(15, 25, 10, 40, 20, 60)
+val LuckyWheelPrizes: List<Int> = GameRules.WHEEL_PRIZES
 
 /**
  * Small, refined 3D-styled animated side spinning wheel widget for the gameplay screen.
@@ -169,6 +170,7 @@ fun LuckyWheelDialog(
     onTickSound: () -> Unit,
     onStopSound: () -> Unit,
     onClaimPrize: (Int) -> Unit,
+    onClaimSector: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -372,7 +374,11 @@ fun LuckyWheelDialog(
                                     val prize = LuckyWheelPrizes[targetIdx]
                                     wonPrize = prize
                                     spinning = false
-                                    onClaimPrize(prize)
+                                    if (onClaimSector != null) {
+                                        onClaimSector(targetIdx)
+                                    } else {
+                                        onClaimPrize(prize)
+                                    }
                                 }
                             }
                         }

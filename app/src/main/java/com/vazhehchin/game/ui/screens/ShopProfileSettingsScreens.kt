@@ -36,6 +36,7 @@ import com.example.R
 import com.example.ui.theme.*
 import com.vazhehchin.game.data.GameCatalogs
 import com.vazhehchin.game.domain.*
+import com.vazhehchin.game.store.CoinStoreCatalog
 import com.vazhehchin.game.ui.MainUiState
 import com.vazhehchin.game.ui.components.*
 import com.vazhehchin.game.update.AppUpdateManager
@@ -113,6 +114,107 @@ fun ShopScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                item(key = "future_coin_packs_section") {
+                    LuxuryCard(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        borderColor = TurquoiseMist.copy(alpha = 0.65f),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.VerifiedUser,
+                                        contentDescription = null,
+                                        tint = TurquoiseMist,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = "بسته‌های سکه (درگاه پرداخت)",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = GoldBright,
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = CharcoalDeep,
+                                    border = BorderStroke(1.dp, TurquoiseMist.copy(alpha = 0.6f)),
+                                ) {
+                                    Text(
+                                        text = "بزودی",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = TurquoiseMist,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "زیرساخت خرید امن و تأیید سروری آماده است؛ پس از اتصال درگاه رسمی، بسته‌های زیر فعال خواهند شد.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarmSand,
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CoinStoreCatalog.packs.forEach { pack ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = CharcoalDeep.copy(alpha = 0.72f),
+                                        border = BorderStroke(1.dp, BronzeBorder.copy(alpha = 0.55f)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.MonetizationOn,
+                                                    contentDescription = null,
+                                                    tint = GoldBright,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                                Column {
+                                                    Text(
+                                                        text = "${pack.title} • ${PersianNormalizer.toPersianDigits(pack.coins)} سکه",
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                        color = WarmIvory,
+                                                    )
+                                                    pack.bonusLabel?.let { bonus ->
+                                                        Text(
+                                                            text = bonus,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = SageBright,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = pack.displayPriceToman,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = WarmSand,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 items(itemsInCat, key = { it.id }) { item ->
                     val owned = item.id in uiState.save.ownedItemIds
                     val equipped = isItemEquipped(uiState.save.equipped, item)
@@ -680,12 +782,43 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "مدیریت اطلاعات بازی",
+                            text = "مدیریت اطلاعات و محافظت امنیتی",
                             style = MaterialTheme.typography.titleMedium,
                             color = WarmIvory,
                         )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (uiState.clockAnomalyDetected) CrimsonSoft.copy(alpha = 0.16f) else SageDark.copy(alpha = 0.5f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (uiState.clockAnomalyDetected) CrimsonSoft else SageBright.copy(alpha = 0.65f),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.clockAnomalyDetected) Icons.Filled.Schedule else Icons.Filled.Shield,
+                                    contentDescription = null,
+                                    tint = if (uiState.clockAnomalyDetected) CrimsonSoft else SageBright,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = if (uiState.clockAnomalyDetected) {
+                                        "تغییر ساعت دستگاه تشخیص داده شد؛ جوایز زمان‌دار موقتاً متوقف هستند."
+                                    } else {
+                                        "ذخیره‌سازی با امضای سخت‌افزاری (VZC3) در برابر دستکاری محافظت می‌شود."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WarmIvory,
+                                )
+                            }
+                        }
                         Text(
-                            text = "تمام پیشرفت‌ها به‌صورت محلی و آفلاین روی گوشی شما ذخیره می‌شوند.",
+                            text = "تمام پیشرفت‌ها به‌صورت محلی و امن روی گوشی شما ذخیره می‌شوند. کد پشتیبان تنها روی همین دستگاه معتبر است.",
                             style = MaterialTheme.typography.bodySmall,
                             color = WarmSand,
                         )
@@ -790,7 +923,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = restoreInput,
                         onValueChange = { restoreInput = it },
-                        placeholder = { Text("VZC2:... یا VZC1:...") },
+                        placeholder = { Text("VZC3:...") },
                         maxLines = 4,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = GoldBright,
@@ -829,7 +962,7 @@ fun SettingsScreen(
             title = { Text("سیاست حریم خصوصی واژه‌چین", color = GoldBright) },
             text = {
                 Text(
-                    text = "بازی «واژه‌چین» کاملاً آفلاین است. هیچ اطلاعات شخصی، موقعیت مکانی، شماره تماس یا ایمیلی از شما دریافت یا به سرور خارجی ارسال نمی‌شود. تمام مراحل، سکه‌ها، آیتم‌های فروشگاه و تنظیمات تنها به‌صورت محلی روی حافظه گوشی شما ذخیره می‌شوند و هر زمان بخواهید می‌توانید از طریق همین صفحه از آن‌ها پشتیبان بگیرید یا پاک‌سازی کنید.",
+                    text = "بازی «واژه‌چین» آفلاین‌محور است و هیچ اطلاعات شخصی، موقعیت مکانی، شماره تماس یا ایمیلی از شما دریافت نمی‌کند. مراحل، سکه‌ها و تنظیمات به‌صورت محلی با امضای امنیتی دستگاه ذخیره می‌شوند. بررسی وجود نسخه جدید تنها در صورت اتصال اینترنت و از طریق HTTPS انجام می‌پذیرد و پس از اتصال درگاه پرداخت رسمی، تمام خریدها صرفاً پس از تأیید سروری اعمال خواهند شد.",
                     style = MaterialTheme.typography.bodySmall,
                     color = WarmIvory,
                 )

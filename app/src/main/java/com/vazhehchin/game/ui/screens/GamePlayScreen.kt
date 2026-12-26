@@ -132,6 +132,7 @@ fun GamePlayScreen(
     onWheelTick: () -> Unit = {},
     onWheelStop: () -> Unit = {},
     onClaimWheelPrize: (Int) -> Unit = {},
+    onClaimWheelSector: ((Int) -> Unit)? = null,
     onRefreshWheelClock: () -> Unit = {},
     onPlayScrollSound: () -> Unit = {},
 ) {
@@ -600,6 +601,7 @@ fun GamePlayScreen(
             onTickSound = onWheelTick,
             onStopSound = onWheelStop,
             onClaimPrize = onClaimWheelPrize,
+            onClaimSector = onClaimWheelSector,
             onDismiss = { showLuckyWheel = false },
         )
     }

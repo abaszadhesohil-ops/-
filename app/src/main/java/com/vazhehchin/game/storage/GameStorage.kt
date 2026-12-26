@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.vazhehchin.game.data.GameCatalogs
 import com.vazhehchin.game.domain.*
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
@@ -20,11 +21,12 @@ interface GameStorageGateway {
 }
 
 /**
- * Versioned JSON serializer with automatic forward migration (v1 -> v2) and strict validation.
- * Guarantees updating the app NEVER resets coins, unlocked levels, stars, achievements, rewards,
- * profile, or settings.
+ * Versioned JSON serializer with automatic forward migration (v1 -> v2 -> v3),
+ * strict economic invariant validation, and compatibility with AndroidKeyStore HMAC signing.
  */
 object GameStateSerializer {
+
+    private const val MAX_LEGACY_COINS_MIGRATION = 50_000
 
     fun encode(state: GameSaveState): String {
         val root = JSONObject()
@@ -63,6 +65,10 @@ object GameStateSerializer {
         root.put("tutorialCompleted", state.tutorialCompleted)
         root.put("lastDailyChallengeEpochDay", state.lastDailyChallengeEpochDay)
         root.put("lastWheelSpinEpochMs", state.lastWheelSpinEpochMs)
+        root.put("lastWheelSpinEpochDay", state.lastWheelSpinEpochDay)
+        root.put("wheelSpinCountToday", state.wheelSpinCountToday)
+        root.put("maxSeenEpochMs", state.maxSeenEpochMs)
+        root.put("processedTransactionIds", JSONArray(state.processedTransactionIds.toList()))
         if (state.previewEventId != null) root.put("previewEventId", state.previewEventId)
 
         val eq = JSONObject()
@@ -110,21 +116,18 @@ object GameStateSerializer {
             val rawRoot = JSONObject(json)
             val fromVersion = rawRoot.optInt("schemaVersion", 1)
             val migratedRoot = migrateJson(rawRoot, fromVersion)
-            parseRoot(migratedRoot)
+            parseRoot(migratedRoot, migratedFromLegacy = fromVersion < 3)
         }.getOrNull()
     }
 
     fun decode(json: String?): GameSaveState = decodeStrict(json) ?: GameSaveState()
 
     /**
-     * Idempotent schema migration pipeline.
-     * Ensures v1 saves (without schemaVersion) preserve every unlocked level, coin, star, reward,
-     * achievement, equipped cosmetic, profile name, and setting.
+     * Idempotent schema migration pipeline (v1 -> v2 -> v3).
      */
     internal fun migrateJson(root: JSONObject, fromVersion: Int): JSONObject {
         val working = JSONObject(root.toString())
         if (fromVersion < 2) {
-            // Ensure highestUnlockedLevel covers all completed levels + 1 (capped at 150)
             val progObj = working.optJSONObject("levelProgress")
             var maxCompleted = 0
             if (progObj != null) {
@@ -142,7 +145,6 @@ object GameStateSerializer {
             val safeUnlocked = maxOf(currentUnlocked, (maxCompleted + 1).coerceAtMost(150))
             working.put("highestUnlockedLevel", safeUnlocked)
 
-            // Recompute hardLevelsCompleted cleanly if legacy v1 player already beat level 41+
             if (progObj != null) {
                 val st = working.optJSONObject("stats") ?: JSONObject()
                 val existingHard = st.optInt("hardLevelsCompleted", 0)
@@ -161,11 +163,28 @@ object GameStateSerializer {
             }
             working.put("schemaVersion", 2)
         }
+        if (fromVersion < 3) {
+            // Preserve valid legacy coin balance inside totalCoinsEarned ceiling for v3 invariant checks
+            val rawCoins = working.optInt("coins", GameCatalogs.economy.initialCoins)
+                .coerceIn(0, MAX_LEGACY_COINS_MIGRATION)
+            val st = working.optJSONObject("stats") ?: JSONObject()
+            val existingEarned = st.optInt("totalCoinsEarned", 0).coerceAtLeast(0)
+            val neededEarned = (rawCoins - GameCatalogs.economy.initialCoins).coerceAtLeast(0)
+            if (neededEarned > existingEarned) {
+                st.put("totalCoinsEarned", neededEarned)
+                working.put("stats", st)
+            }
+            working.put("coins", rawCoins)
+            working.put("maxSeenEpochMs", working.optLong("savedAtEpochMs", 0L).coerceAtLeast(0L))
+            working.put("schemaVersion", 3)
+        }
         return working
     }
 
-    private fun parseRoot(root: JSONObject): GameSaveState {
+    private fun parseRoot(root: JSONObject, migratedFromLegacy: Boolean): GameSaveState {
         val defaults = GameSaveState()
+        val validItemIds = GameCatalogs.shopItems.map { it.id }.toSet()
+
         val progMap = mutableMapOf<Int, LevelProgress>()
         val progObj = root.optJSONObject("levelProgress")
         if (progObj != null) {
@@ -173,6 +192,7 @@ object GameStateSerializer {
             while (keys.hasNext()) {
                 val key = keys.next()
                 val id = key.toIntOrNull() ?: continue
+                if (id !in 1..150) continue
                 val po = progObj.optJSONObject(key) ?: continue
                 val revMap = mutableMapOf<String, Set<Int>>()
                 val revObj = po.optJSONObject("revealedLetters")
@@ -182,7 +202,10 @@ object GameStateSerializer {
                         val wk = rKeys.next()
                         val arr = revObj.optJSONArray(wk) ?: continue
                         val idxs = mutableSetOf<Int>()
-                        for (i in 0 until arr.length()) idxs.add(arr.optInt(i))
+                        for (i in 0 until arr.length()) {
+                            val idx = arr.optInt(i, -1)
+                            if (idx >= 0) idxs.add(idx)
+                        }
                         revMap[wk] = idxs
                     }
                 }
@@ -198,33 +221,49 @@ object GameStateSerializer {
             }
         }
 
+        val ownedRaw = readStringSet(root.optJSONArray("ownedItemIds")).filter { it in validItemIds }.toSet()
+        val owned = (ownedRaw + defaults.ownedItemIds)
+
         val eq = root.optJSONObject("equipped")
+        fun pickEquipped(raw: String?, fallback: String): String =
+            if (!raw.isNullOrBlank() && raw in owned) raw else fallback
+
         val equipped = EquippedItems(
-            wheelThemeId = eq?.optString("wheelThemeId", defaults.equipped.wheelThemeId) ?: defaults.equipped.wheelThemeId,
-            backgroundId = eq?.optString("backgroundId", defaults.equipped.backgroundId) ?: defaults.equipped.backgroundId,
-            profileFrameId = eq?.optString("profileFrameId", defaults.equipped.profileFrameId) ?: defaults.equipped.profileFrameId,
-            avatarId = eq?.optString("avatarId", defaults.equipped.avatarId) ?: defaults.equipped.avatarId,
-            badgeId = eq?.optString("badgeId", defaults.equipped.badgeId) ?: defaults.equipped.badgeId,
-            wordEffectId = eq?.optString("wordEffectId", defaults.equipped.wordEffectId) ?: defaults.equipped.wordEffectId,
+            wheelThemeId = pickEquipped(eq?.optString("wheelThemeId"), defaults.equipped.wheelThemeId),
+            backgroundId = pickEquipped(eq?.optString("backgroundId"), defaults.equipped.backgroundId),
+            profileFrameId = pickEquipped(eq?.optString("profileFrameId"), defaults.equipped.profileFrameId),
+            avatarId = pickEquipped(eq?.optString("avatarId"), defaults.equipped.avatarId),
+            badgeId = pickEquipped(eq?.optString("badgeId"), defaults.equipped.badgeId),
+            wordEffectId = pickEquipped(eq?.optString("wordEffectId"), defaults.equipped.wordEffectId),
         )
 
         val d = root.optJSONObject("daily")
         val daily = DailyRewardState(
             lastClaimEpochDay = d?.optLong("lastClaimEpochDay", -1L) ?: -1L,
-            streakDay = d?.optInt("streakDay", 0) ?: 0,
-            totalClaims = d?.optInt("totalClaims", 0) ?: 0,
+            streakDay = (d?.optInt("streakDay", 0) ?: 0).coerceIn(0, 7),
+            totalClaims = (d?.optInt("totalClaims", 0) ?: 0).coerceAtLeast(0),
         )
 
         val st = root.optJSONObject("stats")
+        val totalCoinsEarned = (st?.optInt("totalCoinsEarned", 0) ?: 0).coerceIn(0, GameRules.MAX_COIN_BALANCE)
         val stats = GameStats(
-            totalWordsFound = st?.optInt("totalWordsFound", 0) ?: 0,
-            totalBonusWordsFound = st?.optInt("totalBonusWordsFound", 0) ?: 0,
-            totalHintsUsed = st?.optInt("totalHintsUsed", 0) ?: 0,
-            levelsCompletedNoHint = st?.optInt("levelsCompletedNoHint", 0) ?: 0,
-            totalCoinsEarned = st?.optInt("totalCoinsEarned", 0) ?: 0,
-            dailyClaimsCount = st?.optInt("dailyClaimsCount", 0) ?: 0,
-            hardLevelsCompleted = st?.optInt("hardLevelsCompleted", 0) ?: 0,
+            totalWordsFound = (st?.optInt("totalWordsFound", 0) ?: 0).coerceAtLeast(0),
+            totalBonusWordsFound = (st?.optInt("totalBonusWordsFound", 0) ?: 0).coerceAtLeast(0),
+            totalHintsUsed = (st?.optInt("totalHintsUsed", 0) ?: 0).coerceAtLeast(0),
+            levelsCompletedNoHint = (st?.optInt("levelsCompletedNoHint", 0) ?: 0).coerceAtLeast(0),
+            totalCoinsEarned = totalCoinsEarned,
+            dailyClaimsCount = (st?.optInt("dailyClaimsCount", 0) ?: 0).coerceAtLeast(0),
+            hardLevelsCompleted = (st?.optInt("hardLevelsCompleted", 0) ?: 0).coerceAtLeast(0),
         )
+
+        // Economic invariant: player's balance cannot exceed starting coins + legitimately recorded earnings!
+        val coinCeiling = GameRules.safeAddCoins(GameCatalogs.economy.initialCoins, totalCoinsEarned)
+        val rawCoins = root.optInt("coins", defaults.coins)
+        val safeCoins = if (migratedFromLegacy) {
+            rawCoins.coerceIn(0, minOf(MAX_LEGACY_COINS_MIGRATION, coinCeiling))
+        } else {
+            rawCoins.coerceIn(0, coinCeiling)
+        }
 
         val set = root.optJSONObject("settings")
         val settings = UserSettings(
@@ -235,12 +274,10 @@ object GameStateSerializer {
             reducedAnimations = set?.optBoolean("reducedAnimations", false) ?: false,
         )
 
-        val owned = readStringSet(root.optJSONArray("ownedItemIds")).ifEmpty { defaults.ownedItemIds } + defaults.ownedItemIds
-
         return GameSaveState(
             schemaVersion = root.optInt("schemaVersion", GameSaveState.CURRENT_SCHEMA_VERSION),
-            playerName = root.optString("playerName", defaults.playerName).ifBlank { defaults.playerName },
-            coins = root.optInt("coins", defaults.coins).coerceAtLeast(0),
+            playerName = root.optString("playerName", defaults.playerName).trim().take(20).ifBlank { defaults.playerName },
+            coins = safeCoins,
             highestUnlockedLevel = root.optInt("highestUnlockedLevel", 1).coerceIn(1, 150),
             lastPlayedLevel = root.optInt("lastPlayedLevel", 1).coerceIn(1, 150),
             levelProgress = progMap,
@@ -249,13 +286,17 @@ object GameStateSerializer {
             equipped = equipped,
             claimedMissionIds = readStringSet(root.optJSONArray("claimedMissionIds")),
             claimedAchievementIds = readStringSet(root.optJSONArray("claimedAchievementIds")),
-            claimedChestLevels = readIntSet(root.optJSONArray("claimedChestLevels")),
+            claimedChestLevels = readIntSet(root.optJSONArray("claimedChestLevels")).filter { it in 1..150 }.toSet(),
             claimedEventYearKeys = readStringSet(root.optJSONArray("claimedEventYearKeys")),
-            rewardedCompletedLevels = readIntSet(root.optJSONArray("rewardedCompletedLevels")),
-            rewardedPerfectLevels = readIntSet(root.optJSONArray("rewardedPerfectLevels")),
+            rewardedCompletedLevels = readIntSet(root.optJSONArray("rewardedCompletedLevels")).filter { it in 1..150 }.toSet(),
+            rewardedPerfectLevels = readIntSet(root.optJSONArray("rewardedPerfectLevels")).filter { it in 1..150 }.toSet(),
             tutorialCompleted = root.optBoolean("tutorialCompleted", false),
             lastDailyChallengeEpochDay = root.optLong("lastDailyChallengeEpochDay", -1L),
             lastWheelSpinEpochMs = root.optLong("lastWheelSpinEpochMs", 0L).coerceAtLeast(0L),
+            lastWheelSpinEpochDay = root.optLong("lastWheelSpinEpochDay", -1L),
+            wheelSpinCountToday = root.optInt("wheelSpinCountToday", 0).coerceIn(0, GameRules.MAX_WHEEL_SPINS_PER_DAY),
+            maxSeenEpochMs = root.optLong("maxSeenEpochMs", 0L).coerceAtLeast(0L),
+            processedTransactionIds = readStringSet(root.optJSONArray("processedTransactionIds")),
             previewEventId = root.optString("previewEventId", "").ifBlank { null },
             daily = daily,
             stats = stats,
@@ -284,43 +325,78 @@ object GameStateSerializer {
 }
 
 /**
- * Atomic, corruption-resistant Preferences DataStore persistence.
- * Recovery order on load:
- * 1) Primary v2 state (`game_state_json_v2`)
- * 2) Legacy v1 state (`game_state_json_v1`) -> auto-migrated & persisted to v2 + backup!
- * 3) Internal safety backup (`game_state_backup_v2`)
- * 4) Fresh default state only if no valid record exists anywhere.
+ * Hardware-signed, tamper-resistant Preferences DataStore persistence (v3).
+ * Recovery & anti-tamper order:
+ * 1) Verify primary v3 HMAC signature (AndroidKeyStore) -> accept only if intact.
+ * 2) If primary v3 signature fails (edited externally!), reject it & recover signed backup v3.
+ * 3) Only if NO v3 record exists, migrate valid legacy v2 / v1 once, sign with Keystore, and drop plaintext keys.
  */
-class DataStoreGameStorage(private val context: Context) : GameStorageGateway {
+class DataStoreGameStorage(
+    private val context: Context,
+    private val signer: IntegritySigner = AndroidKeystoreSigner,
+) : GameStorageGateway {
     private val keyLegacyV1 = stringPreferencesKey("game_state_json_v1")
-    private val keyPrimaryV2 = stringPreferencesKey("game_state_json_v2")
-    private val keyBackupV2 = stringPreferencesKey("game_state_backup_v2")
+    private val keyLegacyV2 = stringPreferencesKey("game_state_json_v2")
+    private val keyLegacyBackupV2 = stringPreferencesKey("game_state_backup_v2")
+
+    private val keyPrimaryV3 = stringPreferencesKey("game_state_json_v3")
+    private val keyPrimarySigV3 = stringPreferencesKey("game_state_sig_v3")
+    private val keyBackupV3 = stringPreferencesKey("game_state_backup_v3")
+    private val keyBackupSigV3 = stringPreferencesKey("game_state_backup_sig_v3")
+
+    private fun verifyAndDecode(json: String?, sig: String?): GameSaveState? {
+        if (json.isNullOrBlank() || sig.isNullOrBlank()) return null
+        if (!signer.verify(json, sig)) return null
+        return GameStateSerializer.decodeStrict(json)
+    }
 
     override suspend fun loadState(): GameSaveState {
         val prefs = context.vazhehDataStore.data.first()
+        val primaryJson = prefs[keyPrimaryV3]
+        val primarySig = prefs[keyPrimarySigV3]
+        val backupJson = prefs[keyBackupV3]
+        val backupSig = prefs[keyBackupSigV3]
+        val hasV3Record = !primaryJson.isNullOrBlank() || !backupJson.isNullOrBlank()
 
-        // 1. Primary v2
-        GameStateSerializer.decodeStrict(prefs[keyPrimaryV2])?.let { return it }
+        // 1. Verify signed primary v3
+        verifyAndDecode(primaryJson, primarySig)?.let { return it }
 
-        // 2. Migrate legacy v1 transparently without deleting legacy key until v2+backup are safely written
-        val legacyState = GameStateSerializer.decodeStrict(prefs[keyLegacyV1])
-        if (legacyState != null) {
-            val migratedJson = GameStateSerializer.encode(legacyState)
+        // 2. Tamper recovery: fall back to signed backup v3
+        verifyAndDecode(backupJson, backupSig)?.let { recovered ->
+            val encoded = GameStateSerializer.encode(recovered)
+            val newSig = signer.sign(encoded)
             context.vazhehDataStore.edit { editPrefs ->
-                editPrefs[keyBackupV2] = prefs[keyLegacyV1] ?: migratedJson
-                editPrefs[keyPrimaryV2] = migratedJson
+                editPrefs[keyPrimaryV3] = encoded
+                if (newSig.isNotBlank()) editPrefs[keyPrimarySigV3] = newSig
             }
-            return legacyState
+            return recovered
         }
 
-        // 3. Fallback recovery from internal safety backup slot
-        val backupState = GameStateSerializer.decodeStrict(prefs[keyBackupV2])
-        if (backupState != null) {
-            val recoveredJson = GameStateSerializer.encode(backupState)
+        // If v3 existed but BOTH signatures were tampered, refuse downgrade to legacy & start cleanly!
+        if (hasV3Record) {
+            return GameSaveState()
+        }
+
+        // 3. One-time upgrade migration from legacy v2 / v1 saves
+        val legacyState = GameStateSerializer.decodeStrict(prefs[keyLegacyV2])
+            ?: GameStateSerializer.decodeStrict(prefs[keyLegacyBackupV2])
+            ?: GameStateSerializer.decodeStrict(prefs[keyLegacyV1])
+        if (legacyState != null) {
+            val encoded = GameStateSerializer.encode(legacyState)
+            val newSig = signer.sign(encoded)
             context.vazhehDataStore.edit { editPrefs ->
-                editPrefs[keyPrimaryV2] = recoveredJson
+                editPrefs[keyPrimaryV3] = encoded
+                editPrefs[keyBackupV3] = encoded
+                if (newSig.isNotBlank()) {
+                    editPrefs[keyPrimarySigV3] = newSig
+                    editPrefs[keyBackupSigV3] = newSig
+                }
+                // Clear legacy unsigned slots after migration so old plaintext can't be modified & replayed
+                editPrefs.remove(keyLegacyV1)
+                editPrefs.remove(keyLegacyV2)
+                editPrefs.remove(keyLegacyBackupV2)
             }
-            return backupState
+            return legacyState
         }
 
         return GameSaveState()
@@ -328,21 +404,31 @@ class DataStoreGameStorage(private val context: Context) : GameStorageGateway {
 
     override suspend fun saveState(state: GameSaveState) {
         val encoded = GameStateSerializer.encode(state)
+        val newSig = signer.sign(encoded)
         context.vazhehDataStore.edit { prefs ->
-            // Preserve the previous valid primary record before overwriting
-            val prev = prefs[keyPrimaryV2]
-            if (!prev.isNullOrBlank() && GameStateSerializer.decodeStrict(prev) != null) {
-                prefs[keyBackupV2] = prev
+            val prevJson = prefs[keyPrimaryV3]
+            val prevSig = prefs[keyPrimarySigV3]
+            // Only rotate previous slot into backup if its signature is valid
+            if (verifyAndDecode(prevJson, prevSig) != null) {
+                prefs[keyBackupV3] = prevJson!!
+                prefs[keyBackupSigV3] = prevSig!!
             }
-            prefs[keyPrimaryV2] = encoded
+            prefs[keyPrimaryV3] = encoded
+            if (newSig.isNotBlank()) {
+                prefs[keyPrimarySigV3] = newSig
+            }
         }
     }
 
     override suspend fun clearState() {
         context.vazhehDataStore.edit { prefs ->
-            prefs.remove(keyPrimaryV2)
-            prefs.remove(keyBackupV2)
+            prefs.remove(keyPrimaryV3)
+            prefs.remove(keyPrimarySigV3)
+            prefs.remove(keyBackupV3)
+            prefs.remove(keyBackupSigV3)
             prefs.remove(keyLegacyV1)
+            prefs.remove(keyLegacyV2)
+            prefs.remove(keyLegacyBackupV2)
         }
     }
 }

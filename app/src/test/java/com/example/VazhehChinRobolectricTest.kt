@@ -62,7 +62,7 @@ class VazhehChinRobolectricTest {
                 ),
             ),
             globalBonusWordsFound = setOf("1:بر"),
-            ownedItemIds = setOf("wheel_gold", "bg_mountains", "frame_bronze", "avatar_falcon", "badge_traveler", "fx_spark", "wheel_emerald"),
+            ownedItemIds = setOf("wheel_gold", "bg_mountains", "frame_bronze", "avatar_falcon", "badge_traveler", "fx_spark", "wheel_emerald", "bg_bridge"),
             equipped = EquippedItems(wheelThemeId = "wheel_emerald", backgroundId = "bg_bridge"),
             claimedMissionIds = setOf("m_levels_5"),
             claimedAchievementIds = setOf("a_first_word"),
@@ -107,7 +107,7 @@ class VazhehChinRobolectricTest {
         val migrated = GameStateSerializer.decodeStrict(legacyV1Json)
         assertNotNull(migrated)
         migrated!!
-        assertEquals(2, migrated.schemaVersion)
+        assertEquals(3, migrated.schemaVersion)
         assertEquals("بازیکن قدیمی", migrated.playerName)
         assertEquals(930, migrated.coins)
         assertEquals(51, migrated.highestUnlockedLevel) // safely bumped above completed level 50!
