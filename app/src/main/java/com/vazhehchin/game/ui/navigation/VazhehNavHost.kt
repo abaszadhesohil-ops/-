@@ -92,7 +92,6 @@ private fun VazhehChinMainContent(
     val navController = rememberNavController()
     val reducedAnim = uiState.save.settings.reducedAnimations
     var showWisdomScroll by remember { mutableStateOf(false) }
-    var showWisdomScroll by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(

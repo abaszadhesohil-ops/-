@@ -202,19 +202,6 @@ fun GamePlayScreen(
         }
     }
 
-    // Floating +coin / combo popup animation triggered on combo or bonus discovery
-    val coinPopProgress = remember { Animatable(0f) }
-    var visibleCoinPop by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(uiState.coinPopupNonce) {
-        val text = uiState.lastCoinPopupText
-        if (uiState.coinPopupNonce > 0L && text != null) {
-            visibleCoinPop = text
-            coinPopProgress.snapTo(0f)
-            coinPopProgress.animateTo(1f, tween(if (reducedAnim) 950 else 1350, easing = FastOutSlowInEasing))
-            visibleCoinPop = null
-        }
-    }
-
     FantasyBackground(
         backgroundId = uiState.save.equipped.backgroundId,
         scrimAlpha = 0.34f,
@@ -839,9 +826,6 @@ private fun LetterWheel(
 
     // Stored as State object and read ONLY inside Canvas draw lambda to avoid recomposing nodes on drag!
     val dragFingerState = remember { mutableStateOf<Offset?>(null) }
-    // Fixed-cap trail ring buffer updated during drag & drawn strictly inside Canvas (zero node recomposition!)
-    val trailBuffer = remember { ArrayList<Offset>(14) }
-    val trailTickState = remember { mutableIntStateOf(0) }
     // Fixed-cap trail ring buffer updated during drag & drawn strictly inside Canvas (zero node recomposition!)
     val trailBuffer = remember { ArrayList<Offset>(14) }
     val trailTickState = remember { mutableIntStateOf(0) }
