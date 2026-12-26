@@ -38,6 +38,8 @@ import com.vazhehchin.game.ui.components.FeedbackBannerOverlay
 import com.vazhehchin.game.ui.components.GoldButton3D
 import com.vazhehchin.game.ui.components.LuxuryCard
 import com.vazhehchin.game.ui.screens.*
+import com.vazhehchin.game.update.UpdateCheckResult
+import com.vazhehchin.game.update.UpdateDownloadState
 
 object VazhehRoutes {
     const val HOME = "home"
@@ -220,6 +222,7 @@ fun VazhehChinApp(
                     onResetProgress = viewModel::resetAllProgress,
                     onExportBackupCode = viewModel::exportBackupCode,
                     onImportBackupCode = viewModel::importBackupCode,
+                    onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                 )
             }
         }
@@ -271,6 +274,104 @@ fun VazhehChinApp(
                             onClick = viewModel::dismissChestPopup,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                }
+            }
+        }
+
+        // Safe In-App Update Dialog (supports optional & mandatory updates + changelog + OS-confirmed install)
+        val updateAvailable = uiState.updateCheckResult as? UpdateCheckResult.UpdateAvailable
+        if (uiState.showUpdateDialog && updateAvailable != null) {
+            val manifest = updateAvailable.manifest
+            val dlState = uiState.updateDownloadState
+            Dialog(onDismissRequest = { if (!updateAvailable.isMandatory) viewModel.dismissUpdateDialog() }) {
+                LuxuryCard(borderColor = GoldBright, backgroundColor = CharcoalSurface) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = if (updateAvailable.isMandatory) {
+                                "به‌روزرسانی ضروری نسخه ${manifest.versionName}"
+                            } else {
+                                "نسخه جدید ${manifest.versionName} منتشر شد!"
+                            },
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = GoldBright,
+                        )
+                        Text(
+                            text = "پیشرفت مراحل، سکه‌ها و دستاوردهای شما پس از آپدیت به‌طور کامل حفظ می‌شوند.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WarmIvory,
+                        )
+                        if (manifest.changelog.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                manifest.changelog.forEach { change ->
+                                    Text(
+                                        text = "• $change",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = WarmIvory.copy(alpha = 0.92f),
+                                    )
+                                }
+                            }
+                        }
+                        when (dlState) {
+                            is UpdateDownloadState.Downloading -> {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { dlState.percent / 100f },
+                                    color = GoldBright,
+                                    trackColor = CharcoalDeep,
+                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
+                                )
+                                Text(
+                                    text = "در حال دریافت و کنترل امنیت فایل: ${com.vazhehchin.game.domain.PersianNormalizer.toPersianDigits(dlState.percent)}٪",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WarmIvory,
+                                )
+                            }
+                            is UpdateDownloadState.ReadyToInstall -> {
+                                GoldButton3D(
+                                    text = "نصب نسخه تأییدشده",
+                                    onClick = { viewModel.installVerifiedApk(dlState.apkFile) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            is UpdateDownloadState.Failed -> {
+                                Text(
+                                    text = dlState.reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = com.example.ui.theme.CrimsonSoft,
+                                )
+                                GoldButton3D(
+                                    text = "باز کردن صفحه رسمی دانلود",
+                                    onClick = { viewModel.openOfficialUpdateUrl(manifest) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            UpdateDownloadState.Idle -> {
+                                GoldButton3D(
+                                    text = "دریافت و بررسی APK جدید",
+                                    onClick = { viewModel.startUpdateDownload(manifest) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                androidx.compose.material3.TextButton(
+                                    onClick = { viewModel.openOfficialUpdateUrl(manifest) },
+                                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                                ) {
+                                    Text("باز کردن لینک رسمی در مرورگر", color = GoldBright)
+                                }
+                            }
+                        }
+                        if (!updateAvailable.isMandatory) {
+                            androidx.compose.material3.TextButton(
+                                onClick = viewModel::dismissUpdateDialog,
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                            ) {
+                                Text("بعداً", color = WarmIvory.copy(alpha = 0.78f))
+                            }
+                        }
                     }
                 }
             }

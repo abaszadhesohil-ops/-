@@ -159,6 +159,7 @@ data class DailyRewardState(
 )
 
 data class GameSaveState(
+    val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val playerName: String = "مسافر واژه‌ها",
     val coins: Int = 100,
     val highestUnlockedLevel: Int = 1,
@@ -197,26 +198,23 @@ data class GameSaveState(
         get() = levelProgress.values.count { it.stars >= 3 }
 
     val completedZonesCount: Int
-        get() {
-            var count = 0
-            for (z in 0..4) {
-                val start = z * 30 + 1
-                val end = start + 29
-                if ((start..end).all { levelProgress[it]?.completed == true }) {
-                    count++
-                }
-            }
-            return count
+        get() = LevelValidator.pathSpecs.count { spec ->
+            (spec.startLevel..spec.endLevel).all { levelProgress[it]?.completed == true }
         }
 
     val playerRankTitle: String
         get() = when {
             completedLevelsCount >= 150 -> "استاد افسانه‌ای واژه‌چین"
-            completedLevelsCount >= 120 -> "نگهبان قلعه نهایی"
-            completedLevelsCount >= 90 -> "کاشف ارتفاعات مه‌آلود"
+            completedLevelsCount >= 120 -> "چیره‌دست قلعه نهایی"
+            completedLevelsCount >= 100 -> "استاد ارتفاعات مه‌آلود"
+            completedLevelsCount >= 80 -> "دلیر صخره‌های بلند"
             completedLevelsCount >= 60 -> "راهنمای پل باستانی"
-            completedLevelsCount >= 30 -> "دلیر دره آبشار"
-            completedLevelsCount >= 10 -> "جوینده کوهستان"
+            completedLevelsCount >= 40 -> "جنگجوی دره آبشار"
+            completedLevelsCount >= 20 -> "جوینده کوهستان"
             else -> "رهگذر واژه‌ها"
         }
+
+    companion object {
+        const val CURRENT_SCHEMA_VERSION = 2
+    }
 }

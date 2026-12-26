@@ -12,6 +12,10 @@ import com.vazhehchin.game.domain.*
 import com.vazhehchin.game.storage.DataStoreGameStorage
 import com.vazhehchin.game.storage.GameStateSerializer
 import com.vazhehchin.game.storage.GameStorageGateway
+import com.vazhehchin.game.update.AppUpdateManager
+import com.vazhehchin.game.update.AppUpdateManifest
+import com.vazhehchin.game.update.UpdateCheckResult
+import com.vazhehchin.game.update.UpdateDownloadState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -58,6 +62,9 @@ data class MainUiState(
     val isDailyChallengeMode: Boolean = false,
     val todayEpochDay: Long = currentUtcEpochDay(),
     val todayGregorian: Triple<Int, Int, Int> = IranianCalendar.todayGregorian(),
+    val updateCheckResult: UpdateCheckResult = UpdateCheckResult.Idle,
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+    val showUpdateDialog: Boolean = false,
 ) {
     val activeLevel: GameLevel?
         get() = levels.firstOrNull { it.id == activeLevelId }
@@ -148,6 +155,74 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     todayEpochDay = currentUtcEpochDay(),
                 )
             }
+            // Non-blocking background update check (fails silently when offline!)
+            checkForUpdates(manual = false)
+        }
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        if (manual) {
+            _uiState.update { it.copy(updateCheckResult = UpdateCheckResult.Checking) }
+        }
+        viewModelScope.launch {
+            val result = AppUpdateManager.checkForUpdates(getApplication())
+            _uiState.update { current ->
+                val openDialog = result is UpdateCheckResult.UpdateAvailable
+                current.copy(
+                    updateCheckResult = result,
+                    showUpdateDialog = if (openDialog) true else current.showUpdateDialog,
+                )
+            }
+            if (manual) {
+                when (result) {
+                    is UpdateCheckResult.UpToDate -> showBanner("شما آخرین نسخه واژه‌چین (${result.currentVersionName}) را دارید.", FeedbackKind.SUCCESS)
+                    is UpdateCheckResult.Offline -> showBanner("اتصال اینترنت برقرار نیست؛ بازی به‌صورت آفلاین در دسترس است.", FeedbackKind.HINT)
+                    is UpdateCheckResult.Error -> showBanner(result.message, FeedbackKind.ERROR)
+                    is UpdateCheckResult.UpdateAvailable -> showBanner("نسخه جدید ${result.manifest.versionName} آماده است!", FeedbackKind.BONUS)
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        val current = _uiState.value.updateCheckResult
+        if (current is UpdateCheckResult.UpdateAvailable && current.isMandatory) {
+            return
+        }
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun startUpdateDownload(manifest: AppUpdateManifest) {
+        _uiState.update { it.copy(updateDownloadState = UpdateDownloadState.Downloading(0)) }
+        viewModelScope.launch {
+            val state = AppUpdateManager.downloadAndVerifyApk(
+                context = getApplication(),
+                manifest = manifest,
+                onProgress = { pct ->
+                    _uiState.update { it.copy(updateDownloadState = UpdateDownloadState.Downloading(pct)) }
+                },
+            )
+            _uiState.update { it.copy(updateDownloadState = state) }
+            if (state is UpdateDownloadState.ReadyToInstall) {
+                showBanner("فایل تأیید شد؛ در حال باز کردن نصب‌کننده اندروید...", FeedbackKind.SUCCESS)
+                AppUpdateManager.launchInstallIntent(getApplication(), state.apkFile)
+            } else if (state is UpdateDownloadState.Failed) {
+                showBanner(state.reason, FeedbackKind.ERROR)
+            }
+        }
+    }
+
+    fun openOfficialUpdateUrl(manifest: AppUpdateManifest) {
+        val opened = AppUpdateManager.openOfficialDownloadPage(getApplication(), manifest.downloadUrl)
+        if (!opened) {
+            showBanner("امکان باز کردن لینک رسمی دانلود وجود ندارد.", FeedbackKind.ERROR)
+        }
+    }
+
+    fun installVerifiedApk(apkFile: java.io.File) {
+        if (!AppUpdateManager.launchInstallIntent(getApplication(), apkFile)) {
+            showBanner("اجازه نصب از منابع نامشخص را در تنظیمات اندروید بررسی کنید.", FeedbackKind.ERROR)
         }
     }
 
@@ -218,19 +293,26 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun exportBackupCode(): String {
         val json = GameStateSerializer.encode(_uiState.value.save)
-        return "VZC1:" + Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        return "VZC2:" + Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
     }
 
     fun importBackupCode(rawCode: String): Boolean {
         val trimmed = rawCode.trim()
-        if (!trimmed.startsWith("VZC1:")) {
-            showBanner("کد پشتیبان معتبر نیست.", FeedbackKind.ERROR)
-            return false
+        val payload = when {
+            trimmed.startsWith("VZC2:") -> trimmed.removePrefix("VZC2:")
+            trimmed.startsWith("VZC1:") -> trimmed.removePrefix("VZC1:")
+            else -> {
+                showBanner("کد پشتیبان معتبر نیست.", FeedbackKind.ERROR)
+                return false
+            }
         }
         return runCatching {
-            val decodedBytes = Base64.decode(trimmed.removePrefix("VZC1:"), Base64.DEFAULT)
+            val decodedBytes = Base64.decode(payload, Base64.DEFAULT)
             val json = String(decodedBytes, Charsets.UTF_8)
-            val restored = GameStateSerializer.decode(json)
+            val restored = GameStateSerializer.decodeStrict(json) ?: run {
+                showBanner("کد پشتیبان آسیب‌دیده است؛ اطلاعات فعلی شما حفظ شد.", FeedbackKind.ERROR)
+                return false
+            }
             persistSave(restored)
             val lvl = _uiState.value.levels.firstOrNull { it.id == restored.lastPlayedLevel }
             _uiState.update {
@@ -244,7 +326,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("پیشرفت بازی با موفقیت بازیابی شد!", FeedbackKind.SUCCESS)
             true
         }.getOrElse {
-            showBanner("خطا در خواندن کد پشتیبان.", FeedbackKind.ERROR)
+            showBanner("خطا در خواندن کد پشتیبان؛ اطلاعات فعلی شما دست‌نخورده ماند.", FeedbackKind.ERROR)
             false
         }
     }

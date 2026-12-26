@@ -301,7 +301,7 @@ fun GamePlayScreen(
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                    verticalArrangement = Arrangement.spacedBy(if (totalCount >= 7) 6.dp else if (totalCount >= 6) 8.dp else 10.dp, Alignment.CenterVertically),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     items(level.targetWords, key = { it.key }) { entry ->
@@ -310,6 +310,7 @@ fun GamePlayScreen(
                         val justFound = isFound && uiState.lastWordFoundKey == entry.key
                         WordSlotRow(
                             entry = entry,
+                            totalRows = totalCount,
                             isFound = isFound,
                             revealedIndices = revealedSet,
                             highlightColor = fxColor,
@@ -499,6 +500,7 @@ fun GamePlayScreen(
 @Composable
 private fun WordSlotRow(
     entry: WordEntry,
+    totalRows: Int,
     isFound: Boolean,
     revealedIndices: Set<Int>,
     highlightColor: Color,
@@ -508,6 +510,16 @@ private fun WordSlotRow(
     val chars = remember(entry.key, entry.display) {
         val disp = entry.display.trim()
         if (disp.length == entry.key.length) disp.toList() else entry.key.toList()
+    }
+    val tileSize = when {
+        totalRows >= 7 || chars.size >= 8 -> 33.dp
+        totalRows == 6 || chars.size >= 7 -> 37.dp
+        else -> 42.dp
+    }
+    val slotFontSize = when {
+        totalRows >= 7 || chars.size >= 8 -> 17.sp
+        totalRows == 6 || chars.size >= 7 -> 19.sp
+        else -> 21.sp
     }
 
     val scale by animateFloatAsState(
@@ -525,10 +537,10 @@ private fun WordSlotRow(
     val emptyBrush = remember {
         Brush.verticalGradient(listOf(Color(0xE65C4834), Color(0xE6433425)))
     }
-    val tileShape = remember { RoundedCornerShape(11.dp) }
+    val tileShape = remember { RoundedCornerShape(10.dp) }
 
     Row(
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (chars.size >= 7) 5.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.graphicsLayer {
             scaleX = scale
@@ -540,7 +552,7 @@ private fun WordSlotRow(
             val showChar = isFound || idx in revealedIndices
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(tileSize)
                     .clip(tileShape)
                     .background(
                         when {
@@ -563,7 +575,10 @@ private fun WordSlotRow(
                 if (showChar) {
                     Text(
                         text = ch.toString(),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = slotFontSize,
+                            fontWeight = FontWeight.Bold,
+                        ),
                         color = if (isFound) CharcoalDeep else GoldBright,
                     )
                 }
@@ -681,10 +696,17 @@ private fun LetterWheel(
         ) {
             val sizePx = with(density) { minOf(maxWidth, maxHeight).toPx() }
             val center = remember(sizePx) { Offset(sizePx / 2f, sizePx / 2f) }
-            val ringRadius = remember(sizePx) { sizePx * 0.352f }
+            val ringRadius = remember(sizePx, letters.size) {
+                if (letters.size >= 8) sizePx * 0.372f else sizePx * 0.352f
+            }
             val nodeRadiusPx = remember(sizePx, letters.size) {
-                val base = if (letters.size >= 6) sizePx * 0.11f else sizePx * 0.122f
-                base.coerceIn(38f, 92f)
+                val base = when {
+                    letters.size >= 8 -> sizePx * 0.095f
+                    letters.size == 7 -> sizePx * 0.102f
+                    letters.size >= 6 -> sizePx * 0.11f
+                    else -> sizePx * 0.122f
+                }
+                base.coerceIn(34f, 92f)
             }
             val nodeSizeDp = remember(nodeRadiusPx, density) { with(density) { (nodeRadiusPx * 2f).toDp() } }
 
@@ -861,7 +883,11 @@ private fun LetterWheel(
                         Text(
                             text = letter,
                             style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = if (letters.size >= 6) 22.sp else 25.sp,
+                                fontSize = when {
+                                    letters.size >= 8 -> 19.sp
+                                    letters.size >= 6 -> 21.sp
+                                    else -> 25.sp
+                                },
                                 fontWeight = FontWeight.Bold,
                             ),
                             color = if (isSelected) CharcoalDeep else palette.letterText,

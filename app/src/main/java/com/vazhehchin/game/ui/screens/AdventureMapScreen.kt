@@ -4,9 +4,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,7 +57,7 @@ fun AdventureMapScreen(
     val zone = GameCatalogs.zones[selectedZoneIndex]
     val zoneBgId = when (selectedZoneIndex) {
         0, 1 -> "bg_mountains"
-        2, 3 -> "bg_bridge"
+        2, 3, 4 -> "bg_bridge"
         else -> "bg_castle"
     }
 
@@ -74,12 +76,13 @@ fun AdventureMapScreen(
                 onCoinClick = onOpenShop,
             )
 
-            // 5 Zones Selector Strip
+            // 7 Progressive Paths Selector Strip (Horizontally Scrollable)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 GameCatalogs.zones.forEach { z ->
                     val unlocked = GameRules.isLevelUnlocked(uiState.save, z.startLevel)
@@ -101,27 +104,28 @@ fun AdventureMapScreen(
                             },
                         ),
                         modifier = Modifier
-                            .weight(1f)
+                            .widthIn(min = 68.dp)
                             .heightIn(min = 48.dp)
                             .testTag("zone_tab_${z.index}"),
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Text(
-                                text = PersianNormalizer.toPersianDigits(z.index + 1),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                text = "مسیر ${PersianNormalizer.toPersianDigits(z.index + 1)}",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = when {
                                     selected -> CharcoalDeep
                                     unlocked -> GoldBright
                                     else -> LockedText
                                 },
+                                maxLines = 1,
                             )
                             Text(
-                                text = z.difficultyRange.take(5),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                text = z.difficultyRange,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 color = when {
                                     selected -> CharcoalDeep
                                     unlocked -> WarmSand
@@ -238,6 +242,7 @@ private fun ZoneSummaryBanner(
     completedInZone: Int,
     modifier: Modifier = Modifier,
 ) {
+    val totalInZone = (zone.endLevel - zone.startLevel + 1).coerceAtLeast(1)
     LuxuryCard(
         modifier = modifier.fillMaxWidth(),
         borderColor = GoldPrimary.copy(alpha = 0.65f),
@@ -255,7 +260,7 @@ private fun ZoneSummaryBanner(
                     color = GoldBright,
                 )
                 Text(
-                    text = "${PersianNormalizer.toPersianDigits(completedInZone)} / ۳۰",
+                    text = "${PersianNormalizer.toPersianDigits(completedInZone)} / ${PersianNormalizer.toPersianDigits(totalInZone)}",
                     style = MaterialTheme.typography.labelLarge,
                     color = SageBright,
                 )
@@ -268,7 +273,7 @@ private fun ZoneSummaryBanner(
             )
             Spacer(modifier = Modifier.height(6.dp))
             LinearProgressIndicator(
-                progress = { (completedInZone / 30f).coerceIn(0f, 1f) },
+                progress = { (completedInZone / totalInZone.toFloat()).coerceIn(0f, 1f) },
                 color = GoldBright,
                 trackColor = CharcoalDeep,
                 modifier = Modifier

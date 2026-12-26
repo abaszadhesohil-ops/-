@@ -38,6 +38,8 @@ import com.vazhehchin.game.data.GameCatalogs
 import com.vazhehchin.game.domain.*
 import com.vazhehchin.game.ui.MainUiState
 import com.vazhehchin.game.ui.components.*
+import com.vazhehchin.game.update.AppUpdateManager
+import com.vazhehchin.game.update.UpdateCheckResult
 
 @Composable
 fun ShopScreen(
@@ -506,6 +508,7 @@ fun SettingsScreen(
     onResetProgress: () -> Unit,
     onExportBackupCode: () -> String,
     onImportBackupCode: (String) -> Boolean,
+    onCheckForUpdates: () -> Unit,
 ) {
     val settings = uiState.save.settings
     val clipboard = LocalClipboardManager.current
@@ -651,14 +654,14 @@ fun SettingsScreen(
                     }
                 }
 
-                // Version Info
-                LuxuryCard(modifier = Modifier.fillMaxWidth()) {
+                // App Update & Version Info
+                LuxuryCard(modifier = Modifier.fillMaxWidth(), borderColor = GoldPrimary.copy(alpha = 0.72f)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = "واژه‌چین — افسانهٔ کلمات فارسی",
@@ -666,9 +669,20 @@ fun SettingsScreen(
                             color = GoldBright,
                         )
                         Text(
-                            text = "${stringResource(R.string.version_label)} • ۱۵۰ مرحله آفلاین",
+                            text = "${stringResource(R.string.version_label)} (بیلد ${PersianNormalizer.toPersianDigits(AppUpdateManager.currentVersionCode())}) • ۱۵۰ مرحله در ۷ مسیر",
                             style = MaterialTheme.typography.bodySmall,
                             color = WarmSand,
+                            textAlign = TextAlign.Center,
+                        )
+                        val checking = uiState.updateCheckResult is UpdateCheckResult.Checking
+                        GoldButton3D(
+                            text = if (checking) "در حال بررسی..." else "بررسی نسخه جدید",
+                            onClick = onCheckForUpdates,
+                            enabled = !checking,
+                            icon = Icons.Filled.SystemUpdate,
+                            height = 46.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "check_update_button",
                         )
                     }
                 }
@@ -691,7 +705,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = restoreInput,
                         onValueChange = { restoreInput = it },
-                        placeholder = { Text("VZC1:...") },
+                        placeholder = { Text("VZC2:... یا VZC1:...") },
                         maxLines = 4,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = GoldBright,

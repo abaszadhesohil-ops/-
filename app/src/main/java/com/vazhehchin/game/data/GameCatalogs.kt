@@ -7,11 +7,13 @@ object GameCatalogs {
     val economy = EconomyConfig()
 
     val zones: List<ZoneInfo> = listOf(
-        ZoneInfo(0, "مسیر کوهستان", "آغاز سفر در دامنه‌های طلایی", 1, 30, "آسان"),
-        ZoneInfo(1, "دره آبشار", "زمزمه آب و نسیم واژه‌ها", 31, 60, "معمولی"),
-        ZoneInfo(2, "پل باستانی", "گذرگاه سنگی میان صخره‌ها", 61, 90, "متوسط"),
-        ZoneInfo(3, "ارتفاعات مه‌آلود", "آزمون هوش در فراز ابرها", 91, 120, "سخت"),
-        ZoneInfo(4, "قلعه نهایی", "پادشاهی استادان واژه‌چین", 121, 150, "استاد واژه‌ها"),
+        ZoneInfo(0, "مسیر کوهستان", "آغاز سفر در دامنه‌های روشن", 1, 20, "آسان"),
+        ZoneInfo(1, "دره آبشار", "زمزمه آب و نسیم واژه‌ها", 21, 40, "متوسط"),
+        ZoneInfo(2, "پل باستانی", "گذرگاه سنگی میان صخره‌ها", 41, 60, "سخت"),
+        ZoneInfo(3, "صخره‌های بلند", "آزمون هوش در فراز ابرها", 61, 80, "خیلی سخت"),
+        ZoneInfo(4, "ارتفاعات مه‌آلود", "قلمرو واژه‌های دیرینه و نغز", 81, 100, "استاد"),
+        ZoneInfo(5, "دروازه قلعه", "آستانه چیره‌دستی در ادب پارسی", 101, 120, "چیره‌دست"),
+        ZoneInfo(6, "قلعه نهایی", "پادشاهی استادان واژه‌چین", 121, 150, "استاد واژه‌ها"),
     )
 
     val dailyRewards: List<DailyRewardDef> = listOf(
@@ -34,7 +36,7 @@ object GameCatalogs {
         MissionDef("m_levels_10", "ماجراجوی کوهستان", "۱۰ مرحله را کامل کنید", MissionMetric.LEVELS_COMPLETED, 10, 60),
         MissionDef("m_words_20", "استاد جستجو", "۲۰ کلمه درست بسازید", MissionMetric.WORDS_FOUND, 20, 50),
         MissionDef("m_daily_3", "وفاداری روزانه", "۳ بار جایزه روزانه دریافت کنید", MissionMetric.DAILY_CLAIMS, 3, 70),
-        MissionDef("m_zone_1", "فاتح منطقه", "یک منطقه کامل (۳۰ مرحله) را به پایان برسانید", MissionMetric.ZONES_COMPLETED, 1, 150),
+        MissionDef("m_zone_1", "فاتح مسیر", "یک مسیر کامل (۲۰ مرحله) را به پایان برسانید", MissionMetric.ZONES_COMPLETED, 1, 150),
         MissionDef("m_hard_1", "آزمون سخت", "یک مرحله سخت یا استاد را کامل کنید", MissionMetric.HARD_LEVELS_COMPLETED, 1, 80),
         MissionDef("m_stars_5", "درخشش ستاره‌ها", "در ۵ مرحله امتیاز ۳ ستاره بگیرید", MissionMetric.THREE_STAR_LEVELS, 5, 75),
     )

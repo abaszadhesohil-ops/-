@@ -107,7 +107,7 @@ object GameRules {
                     if (currentProg.hintsUsedInRun == 0) {
                         levelsNoHint += 1
                     }
-                    if (level.id >= 91) {
+                    if (level.id >= 41) {
                         hardDone += 1
                     }
                 }
