@@ -41,8 +41,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.R
 import com.example.ui.theme.*
+import com.vazhehchin.game.audio.GameAudioFeedback
 import com.vazhehchin.game.data.GameCatalogs
 import com.vazhehchin.game.data.PersianGlossary
+import com.vazhehchin.game.data.PersianWisdomCatalog
+import com.vazhehchin.game.data.PersianWisdomEntry
 import com.vazhehchin.game.domain.PersianNormalizer
 import com.vazhehchin.game.domain.WordEntry
 import com.vazhehchin.game.ui.LevelCompleteSummary
@@ -130,12 +133,14 @@ fun GamePlayScreen(
     onWheelStop: () -> Unit = {},
     onClaimWheelPrize: (Int) -> Unit = {},
     onRefreshWheelClock: () -> Unit = {},
+    onPlayScrollSound: () -> Unit = {},
 ) {
     val level = uiState.activeLevel
     val prog = uiState.activeLevelProgress
     val economy = GameCatalogs.economy
     val reducedAnim = uiState.save.settings.reducedAnimations
     var showLuckyWheel by remember { mutableStateOf(false) }
+    var wisdomEntry by remember { mutableStateOf<PersianWisdomEntry?>(null) }
 
     if (level == null) {
         Box(
@@ -181,6 +186,32 @@ fun GamePlayScreen(
             for (target in seq) {
                 shakeOffset.animateTo(target, tween(40))
             }
+        }
+    }
+
+    // Floating +coin / combo popup animation triggered on combo or bonus discovery
+    val coinPopProgress = remember { Animatable(0f) }
+    var visibleCoinPop by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(uiState.coinPopupNonce) {
+        val text = uiState.lastCoinPopupText
+        if (uiState.coinPopupNonce > 0L && text != null) {
+            visibleCoinPop = text
+            coinPopProgress.snapTo(0f)
+            coinPopProgress.animateTo(1f, tween(if (reducedAnim) 950 else 1350, easing = FastOutSlowInEasing))
+            visibleCoinPop = null
+        }
+    }
+
+    // Floating +coin / combo popup animation triggered on combo or bonus discovery
+    val coinPopProgress = remember { Animatable(0f) }
+    var visibleCoinPop by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(uiState.coinPopupNonce) {
+        val text = uiState.lastCoinPopupText
+        if (uiState.coinPopupNonce > 0L && text != null) {
+            visibleCoinPop = text
+            coinPopProgress.snapTo(0f)
+            coinPopProgress.animateTo(1f, tween(if (reducedAnim) 950 else 1350, easing = FastOutSlowInEasing))
+            visibleCoinPop = null
         }
     }
 
@@ -369,10 +400,11 @@ fun GamePlayScreen(
                 )
             }
 
-            // Live Connected Word Preview Ribbon (GPU translation for zero-lag shake!)
+            // Live Connected Word Preview Ribbon + Combo Flame Badge + Rising +Coin Popup
             Box(
                 modifier = Modifier
-                    .height(48.dp)
+                    .fillMaxWidth()
+                    .height(50.dp)
                     .graphicsLayer { translationX = shakeOffset.value },
                 contentAlignment = Alignment.Center,
             ) {
@@ -399,6 +431,59 @@ fun GamePlayScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = WarmSand.copy(alpha = 0.85f),
                     )
+                }
+
+                // Active Combo Multiplier badge on the side when player is on a streak
+                if (uiState.comboCount >= 2 && previewWord.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = WalnutDark.copy(alpha = 0.92f),
+                        border = BorderStroke(1.2.dp, AmberGlow),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 18.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = AmberGlow,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "کومبو ×${PersianNormalizer.toPersianDigits(uiState.comboCount)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = GoldBright,
+                            )
+                        }
+                    }
+                }
+
+                // Rising golden +coin / combo streak popup
+                visibleCoinPop?.let { popText ->
+                    val p = coinPopProgress.value
+                    val popAlpha = if (p < 0.18f) p / 0.18f else ((1f - p) / 0.82f).coerceIn(0f, 1f)
+                    val popY = if (reducedAnim) -18f else -10f - p * 46f
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = CharcoalDeep.copy(alpha = 0.92f),
+                        border = BorderStroke(1.2.dp, GoldBright),
+                        modifier = Modifier.graphicsLayer {
+                            translationY = popY * density
+                            alpha = popAlpha
+                        },
+                    ) {
+                        Text(
+                            text = popText,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = GoldBright,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             }
 
@@ -532,7 +617,7 @@ fun GamePlayScreen(
         )
     }
 
-    // Level Complete Dialog with Persian Glossary Word Note + Confetti Celebration
+    // Level Complete Dialog with Persian Glossary Word Note + Wisdom Lantern + Confetti Celebration
     uiState.levelCompleteSummary?.let { summary ->
         val sampleGlossaryEntry = remember(summary.levelId) {
             level.targetWords.firstNotNullOfOrNull { tw ->
@@ -543,6 +628,13 @@ fun GamePlayScreen(
             summary = summary,
             wordNote = sampleGlossaryEntry,
             reducedAnim = reducedAnim,
+            onOpenWisdom = {
+                onPlayScrollSound()
+                wisdomEntry = PersianWisdomCatalog.pickForWords(
+                    words = level.targetWords.map { it.display },
+                    seed = summary.levelId,
+                )
+            },
             onNextLevel = {
                 val next = summary.unlockedNextLevel
                 onDismissSummary()
@@ -556,6 +648,16 @@ fun GamePlayScreen(
                 onDismissSummary()
                 onClaimChestFromSummary(milestone)
             },
+        )
+    }
+
+    // Classical Persian Wisdom Scroll revealed from level completion
+    wisdomEntry?.let { entry ->
+        WisdomScrollDialog(
+            initialEntry = entry,
+            reducedAnim = reducedAnim,
+            onDrawNew = onPlayScrollSound,
+            onDismiss = { wisdomEntry = null },
         )
     }
 }
@@ -661,7 +763,10 @@ private fun HintChipButton(
     testTag: String,
 ) {
     Surface(
-        onClick = onClick,
+        onClick = {
+            GameAudioFeedback.playSoftTap()
+            onClick()
+        },
         shape = RoundedCornerShape(14.dp),
         color = if (canAfford) CharcoalCard.copy(alpha = 0.94f) else CharcoalDeep.copy(alpha = 0.72f),
         border = BorderStroke(
@@ -734,6 +839,12 @@ private fun LetterWheel(
 
     // Stored as State object and read ONLY inside Canvas draw lambda to avoid recomposing nodes on drag!
     val dragFingerState = remember { mutableStateOf<Offset?>(null) }
+    // Fixed-cap trail ring buffer updated during drag & drawn strictly inside Canvas (zero node recomposition!)
+    val trailBuffer = remember { ArrayList<Offset>(14) }
+    val trailTickState = remember { mutableIntStateOf(0) }
+    // Fixed-cap trail ring buffer updated during drag & drawn strictly inside Canvas (zero node recomposition!)
+    val trailBuffer = remember { ArrayList<Offset>(14) }
+    val trailTickState = remember { mutableIntStateOf(0) }
 
     val guideAlphaState = if (guidedPathIndices.isNotEmpty() && !reducedAnim) {
         val inf = rememberInfiniteTransition(label = "guide_pulse")
@@ -819,6 +930,9 @@ private fun LetterWheel(
                             }
                             down.consume()
                             val path = mutableListOf(startIdx)
+                            trailBuffer.clear()
+                            trailBuffer.add(down.position)
+                            trailTickState.intValue++
                             dragFingerState.value = down.position
                             currentOnChanged(path.toList())
 
@@ -828,11 +942,21 @@ private fun LetterWheel(
                                     val change = event.changes.firstOrNull { it.id == activeId } ?: break
                                     if (!change.pressed) {
                                         change.consume()
+                                        trailBuffer.clear()
+                                        trailTickState.intValue++
                                         dragFingerState.value = null
                                         currentOnRelease(path.toList())
                                         break
                                     }
                                     change.consume()
+                                    if (!reducedAnim) {
+                                        val last = trailBuffer.lastOrNull()
+                                        if (last == null || (change.position - last).getDistance() >= 8f) {
+                                            if (trailBuffer.size >= 12) trailBuffer.removeAt(0)
+                                            trailBuffer.add(change.position)
+                                            trailTickState.intValue++
+                                        }
+                                    }
                                     dragFingerState.value = change.position
                                     val idx = hitNode(change.position)
                                     if (idx != -1) {
@@ -847,6 +971,8 @@ private fun LetterWheel(
                                     }
                                 }
                             } catch (_: Throwable) {
+                                trailBuffer.clear()
+                                trailTickState.intValue++
                                 dragFingerState.value = null
                                 currentOnCancel()
                             }
@@ -907,6 +1033,46 @@ private fun LetterWheel(
                                 strokeWidth = 7.dp.toPx(),
                                 cap = StrokeCap.Round,
                             )
+                        }
+                    }
+
+                    // Glowing golden sparkle trail following the player's finger
+                    @Suppress("UNUSED_EXPRESSION")
+                    trailTickState.intValue
+                    if (!reducedAnim && trailBuffer.isNotEmpty()) {
+                        val count = trailBuffer.size
+                        for (i in 0 until count) {
+                            val t = (i + 1).toFloat() / count
+                            val pt = trailBuffer[i]
+                            drawCircle(
+                                color = palette.lineColor.copy(alpha = t * 0.32f),
+                                radius = (3.5f + t * 8.5f).dp.toPx(),
+                                center = pt,
+                            )
+                            drawCircle(
+                                color = WarmIvory.copy(alpha = t * 0.65f),
+                                radius = (1.5f + t * 2.8f).dp.toPx(),
+                                center = pt,
+                            )
+                            // Tiny 4-point star sparkle on the freshest trail points
+                            if (i >= count - 3) {
+                                val arm = (3.5f + t * 3.5f).dp.toPx()
+                                val sw = 1.4.dp.toPx()
+                                drawLine(
+                                    color = WarmIvory.copy(alpha = t * 0.72f),
+                                    start = Offset(pt.x - arm, pt.y),
+                                    end = Offset(pt.x + arm, pt.y),
+                                    strokeWidth = sw,
+                                    cap = StrokeCap.Round,
+                                )
+                                drawLine(
+                                    color = WarmIvory.copy(alpha = t * 0.72f),
+                                    start = Offset(pt.x, pt.y - arm),
+                                    end = Offset(pt.x, pt.y + arm),
+                                    strokeWidth = sw,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
                         }
                     }
                 }
@@ -1018,7 +1184,10 @@ private fun LetterWheel(
 
                 // Center Shuffle Button
                 Surface(
-                    onClick = onShuffle,
+                    onClick = {
+                        GameAudioFeedback.playSoftTap()
+                        onShuffle()
+                    },
                     shape = CircleShape,
                     color = WalnutWarm.copy(alpha = 0.96f),
                     border = BorderStroke(1.6.dp, GoldPrimary.copy(alpha = 0.92f)),
@@ -1046,6 +1215,7 @@ private fun LevelCompleteDialog(
     summary: LevelCompleteSummary,
     wordNote: Pair<String, String>?,
     reducedAnim: Boolean,
+    onOpenWisdom: () -> Unit,
     onNextLevel: () -> Unit,
     onOpenMap: () -> Unit,
     onClaimChest: (Int) -> Unit,
@@ -1177,6 +1347,32 @@ private fun LevelCompleteDialog(
                     )
                 }
 
+                OutlinedButton(
+                    onClick = {
+                        GameAudioFeedback.playSoftTap()
+                        onOpenWisdom()
+                    },
+                    border = BorderStroke(1.2.dp, TurquoiseMist.copy(alpha = 0.85f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("level_complete_wisdom_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = TurquoiseMist,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "باز کردن فانوس حکمت و شعر",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = TurquoiseMist,
+                    )
+                }
+
                 GoldButton3D(
                     text = if (summary.unlockedNextLevel != null) {
                         "مرحله بعد (${PersianNormalizer.toPersianDigits(summary.unlockedNextLevel)})"
@@ -1189,7 +1385,13 @@ private fun LevelCompleteDialog(
                     testTag = "next_level_button",
                 )
 
-                TextButton(onClick = onOpenMap) {
+                TextButton(
+                    onClick = {
+                        GameAudioFeedback.playSoftTap()
+                        onOpenMap()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text(
                         text = "مشاهده نقشه مراحل",
                         style = MaterialTheme.typography.labelLarge,

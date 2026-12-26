@@ -2,9 +2,9 @@ package com.vazhehchin.game.ui.components
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.*
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -42,9 +43,13 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.ui.theme.*
+import com.vazhehchin.game.audio.GameAudioFeedback
 import com.vazhehchin.game.domain.PersianNormalizer
 import com.vazhehchin.game.ui.BannerMessage
 import com.vazhehchin.game.ui.FeedbackKind
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.random.Random
 
 @DrawableRes
 fun backgroundDrawableForId(backgroundId: String): Int = when (backgroundId) {
@@ -95,11 +100,45 @@ fun FantasyBackground(
                 .background(scrimBrush)
         )
         // Subtle GPU-accelerated holiday particle ambiance (auto-off when no holiday or reducedAnim)
-        HolidayAmbientOverlay(
-            activeEvent = activeEvent,
-            reducedAnim = reducedAnim,
-        )
+        if (activeEvent != null) {
+            HolidayAmbientOverlay(
+                activeEvent = activeEvent,
+                reducedAnim = reducedAnim,
+            )
+        } else if (!reducedAnim) {
+            SoftFireflyOverlay()
+        }
         content()
+    }
+}
+
+@Composable
+private fun SoftFireflyOverlay(modifier: Modifier = Modifier) {
+    val seeds = remember {
+        val rng = Random(5102)
+        List(14) {
+            Triple(rng.nextFloat(), rng.nextFloat(), 1.8f + rng.nextFloat() * 2.6f)
+        }
+    }
+    val inf = rememberInfiniteTransition(label = "fireflies")
+    val clock by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(15000, easing = LinearEasing), RepeatMode.Restart),
+        label = "firefly_t",
+    )
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val t = clock * 2f * PI.toFloat()
+        seeds.forEachIndexed { i, (xf, yf, sz) ->
+            val px = (xf + sin(t * 0.9f + i * 1.4f) * 0.025f) * w
+            val py = (((yf - clock * (0.14f + (i % 3) * 0.05f)) % 1f) + 1f) % 1f * h
+            val glow = (0.22f + 0.65f * ((sin(t * 2.6f + i * 2.1f) + 1f) * 0.5f))
+            val r = sz.dp.toPx()
+            drawCircle(GoldBright.copy(alpha = glow * 0.22f), radius = r * 2.5f, center = Offset(px, py))
+            drawCircle(WarmIvory.copy(alpha = glow * 0.72f), radius = r, center = Offset(px, py))
+        }
     }
 }
 
@@ -127,6 +166,19 @@ fun GoldButton3D(
         label = "gold_btn_press",
     )
 
+    val shimmerProgress = if (enabled) {
+        val inf = rememberInfiniteTransition(label = "btn_shimmer")
+        inf.animateFloat(
+            initialValue = -0.6f,
+            targetValue = 1.6f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "shimmer_x",
+        ).value
+    } else -1f
+
     val shape = RoundedCornerShape(18.dp)
     Box(
         modifier = modifier
@@ -138,7 +190,10 @@ fun GoldButton3D(
                 interactionSource = interactionSource,
                 indication = ripple(color = WarmIvory.copy(alpha = 0.35f)),
                 enabled = enabled,
-                onClick = onClick,
+                onClick = {
+                    GameAudioFeedback.playTap()
+                    onClick()
+                },
             ),
     ) {
         Box(
@@ -161,6 +216,18 @@ fun GoldButton3D(
                 ),
             contentAlignment = Alignment.Center,
         ) {
+            if (enabled) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val x = shimmerProgress * size.width
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, WarmIvory.copy(alpha = 0.24f), Color.Transparent),
+                            startX = x - size.width * 0.22f,
+                            endX = x + size.width * 0.22f,
+                        )
+                    )
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -234,7 +301,10 @@ fun WalnutButton3D(
                 .clickable(
                     interactionSource = interactionSource,
                     indication = ripple(color = GoldBright.copy(alpha = 0.25f)),
-                    onClick = onClick,
+                    onClick = {
+                        GameAudioFeedback.playSoftTap()
+                        onClick()
+                    },
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -313,7 +383,10 @@ fun CoinPill(
             .heightIn(min = 38.dp)
             .let {
                 if (onClick != null) {
-                    it.minimumInteractiveComponentSize().clickable(onClick = onClick)
+                    it.minimumInteractiveComponentSize().clickable {
+                        GameAudioFeedback.playSoftTap()
+                        onClick()
+                    }
                 } else it
             },
         shape = shape,
@@ -358,7 +431,10 @@ fun LuxuryTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         IconButton(
-            onClick = onBack,
+            onClick = {
+                GameAudioFeedback.playSoftTap()
+                onBack()
+            },
             modifier = Modifier
                 .testTag("back_button")
                 .clip(CircleShape)

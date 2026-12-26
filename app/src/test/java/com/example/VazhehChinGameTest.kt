@@ -223,5 +223,31 @@ class VazhehChinGameTest {
         assertNotNull(com.vazhehchin.game.data.PersianGlossary.meaningFor("آب"))
         assertNotNull(com.vazhehchin.game.data.PersianGlossary.meaningFor("نوروز"))
     }
+
+    @Test
+    fun `persian wisdom catalog has complete classical entries and matches level words`() {
+        val entries = com.vazhehchin.game.data.PersianWisdomCatalog.entries
+        assertTrue(entries.size >= 20)
+        assertEquals(entries.size, entries.map { it.id }.toSet().size)
+        for (entry in entries) {
+            assertTrue(entry.keyword.isNotBlank())
+            assertTrue(entry.poet.isNotBlank())
+            assertTrue(entry.verseLine1.isNotBlank())
+            assertTrue(entry.verseLine2.isNotBlank())
+            assertTrue(entry.reflection.isNotBlank())
+        }
+
+        val waterMatch = com.vazhehchin.game.data.PersianWisdomCatalog.pickForWords(listOf("آب", "بار"))
+        assertEquals("آب", waterMatch.keyword)
+
+        val hopeMatch = com.vazhehchin.game.data.PersianWisdomCatalog.pickForWords(listOf("امیدوار"))
+        assertEquals("امید", hopeMatch.keyword)
+
+        val fallback = com.vazhehchin.game.data.PersianWisdomCatalog.pickForWords(listOf("zzzz"), seed = 3)
+        assertEquals(entries[3].id, fallback.id)
+
+        val random = com.vazhehchin.game.data.PersianWisdomCatalog.pickRandom(excludeId = entries.first().id)
+        assertNotEquals(entries.first().id, random.id)
+    }
 }
 

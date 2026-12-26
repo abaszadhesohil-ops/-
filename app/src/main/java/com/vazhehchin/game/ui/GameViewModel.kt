@@ -66,6 +66,10 @@ data class MainUiState(
     val todayEpochDay: Long = currentUtcEpochDay(),
     val todayGregorian: Triple<Int, Int, Int> = IranianCalendar.todayGregorian(),
     val nowEpochMs: Long = System.currentTimeMillis(),
+    val comboCount: Int = 0,
+    val lastWordTimestampMs: Long = 0L,
+    val lastCoinPopupText: String? = null,
+    val coinPopupNonce: Long = 0L,
     val updateCheckResult: UpdateCheckResult = UpdateCheckResult.Idle,
     val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     val showUpdateDialog: Boolean = false,
@@ -267,6 +271,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 guidedPathIndices = emptyList(),
                 lastFeedbackKind = FeedbackKind.NONE,
                 levelCompleteSummary = null,
+                comboCount = 0,
+                lastWordTimestampMs = 0L,
+                lastCoinPopupText = null,
                 isDailyChallengeMode = asDailyChallenge,
                 nowEpochMs = System.currentTimeMillis(),
             )
@@ -414,9 +421,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
         when (outcome) {
             is WordSubmitOutcome.TargetFound -> {
+                val nowMs = System.currentTimeMillis()
+                val nextCombo = if (state.lastWordTimestampMs > 0L && (nowMs - state.lastWordTimestampMs) <= 12_000L) {
+                    (state.comboCount + 1).coerceAtMost(5)
+                } else 1
+                val comboBonus = if (nextCombo >= 2) (nextCombo - 1) * 3 else 0
+
                 val vib = state.save.settings.vibrationEnabled
                 if (outcome.levelJustCompleted) {
                     sound.playLevelComplete()
+                    haptics.success(vib)
+                } else if (nextCombo >= 2) {
+                    sound.playComboChime(nextCombo)
                     haptics.success(vib)
                 } else {
                     sound.playWordCorrect()
@@ -425,6 +441,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val today = currentUtcEpochDay()
                 var finalSave = newSave.copy(tutorialCompleted = newSave.tutorialCompleted || (level.id == 1))
                 var totalCoinsAwarded = outcome.coinsAwarded
+                if (comboBonus > 0) {
+                    totalCoinsAwarded += comboBonus
+                    finalSave = finalSave.copy(
+                        coins = finalSave.coins + comboBonus,
+                        stats = finalSave.stats.copy(totalCoinsEarned = finalSave.stats.totalCoinsEarned + comboBonus),
+                    )
+                }
                 if (outcome.levelJustCompleted && state.isDailyChallengeMode &&
                     GameRules.canClaimDailyChallenge(finalSave, today)
                 ) {
@@ -464,6 +487,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 } else null
 
+                val popupText = if (comboBonus > 0) {
+                    "+${PersianNormalizer.toPersianDigits(comboBonus)} سکه • کومبو ×${PersianNormalizer.toPersianDigits(nextCombo)}"
+                } else null
+
                 _uiState.update {
                     it.copy(
                         save = finalSave,
@@ -471,12 +498,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         lastFeedbackKind = FeedbackKind.SUCCESS,
                         lastWordFoundKey = outcome.word.key,
                         wordFoundAnimNonce = it.wordFoundAnimNonce + 1,
+                        comboCount = nextCombo,
+                        lastWordTimestampMs = nowMs,
+                        lastCoinPopupText = popupText,
+                        coinPopupNonce = if (popupText != null) it.coinPopupNonce + 1 else it.coinPopupNonce,
                         levelCompleteSummary = summary,
                     )
                 }
                 if (outcome.levelJustCompleted) {
                     // Play signature joyful whistle chime on milestone every 5 levels!
                     if (level.id % 5 == 0) sound.playSpecialWhistle()
+                } else if (nextCombo >= 2) {
+                    showBanner(
+                        "فوق‌العاده! کومبو ×${PersianNormalizer.toPersianDigits(nextCombo)} (+${PersianNormalizer.toPersianDigits(comboBonus)} سکه)",
+                        FeedbackKind.BONUS,
+                    )
                 } else {
                     showBanner("آفرین! «${outcome.word.display}» پیدا شد.", FeedbackKind.SUCCESS)
                 }
@@ -484,21 +520,39 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is WordSubmitOutcome.BonusFound -> {
-                sound.playBonusWord()
+                val nowMs = System.currentTimeMillis()
+                val nextCombo = if (state.lastWordTimestampMs > 0L && (nowMs - state.lastWordTimestampMs) <= 12_000L) {
+                    (state.comboCount + 1).coerceAtMost(5)
+                } else 1
+                val comboBonus = if (nextCombo >= 2) (nextCombo - 1) * 3 else 0
+                val finalSave = if (comboBonus > 0) {
+                    newSave.copy(
+                        coins = newSave.coins + comboBonus,
+                        stats = newSave.stats.copy(totalCoinsEarned = newSave.stats.totalCoinsEarned + comboBonus),
+                    )
+                } else newSave
+                val gainedTotal = outcome.coinsAwarded + comboBonus
+
+                if (nextCombo >= 2) sound.playComboChime(nextCombo) else sound.playBonusWord()
                 haptics.success(state.save.settings.vibrationEnabled)
-                persistSave(newSave)
+                persistSave(finalSave)
+                val popupText = "+${PersianNormalizer.toPersianDigits(gainedTotal)} سکه"
                 _uiState.update {
                     it.copy(
-                        save = newSave,
+                        save = finalSave,
                         lastFeedbackKind = FeedbackKind.BONUS,
                         wordFoundAnimNonce = it.wordFoundAnimNonce + 1,
+                        comboCount = nextCombo,
+                        lastWordTimestampMs = nowMs,
+                        lastCoinPopupText = popupText,
+                        coinPopupNonce = it.coinPopupNonce + 1,
                     )
                 }
                 showBanner(
-                    "کلمه مخفی «${outcome.word.display}»! +${PersianNormalizer.toPersianDigits(outcome.coinsAwarded)} سکه",
+                    "کلمه مخفی «${outcome.word.display}»! +${PersianNormalizer.toPersianDigits(gainedTotal)} سکه",
                     FeedbackKind.BONUS,
                 )
-                checkNewlyUnlockedAchievement(state.save, newSave)
+                checkNewlyUnlockedAchievement(state.save, finalSave)
             }
 
             is WordSubmitOutcome.AlreadyFound -> {
@@ -782,6 +836,22 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(save = updated) }
     }
 
+    fun toggleMusicQuick() {
+        val currentlyOn = _uiState.value.save.settings.musicEnabled
+        updateSettings { it.copy(musicEnabled = !currentlyOn) }
+        if (!currentlyOn) {
+            sound.startMusicIfNeeded()
+            showBanner("نوای پس‌زمینه روشن شد.", FeedbackKind.HINT)
+        } else {
+            showBanner("نوای پس‌زمینه خاموش شد.", FeedbackKind.HINT)
+        }
+    }
+
+    fun playScrollOpenSound() {
+        sound.playScrollOpen()
+        haptics.tick(_uiState.value.save.settings.vibrationEnabled)
+    }
+
     fun resetAllProgress() {
         viewModelScope.launch {
             saveMutex.withLock {
@@ -798,6 +868,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     activeLevelId = 1,
                     wheelOrder = firstLevel?.letters ?: emptyList(),
                     guidedPathIndices = emptyList(),
+                    comboCount = 0,
+                    lastWordTimestampMs = 0L,
+                    lastCoinPopupText = null,
                     levelCompleteSummary = null,
                 )
             }

@@ -14,6 +14,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +42,7 @@ import com.vazhehchin.game.ui.components.CelebrationConfettiEffect
 import com.vazhehchin.game.ui.components.FeedbackBannerOverlay
 import com.vazhehchin.game.ui.components.GoldButton3D
 import com.vazhehchin.game.ui.components.LuxuryCard
+import com.vazhehchin.game.ui.components.WisdomScrollDialog
 import com.vazhehchin.game.ui.screens.*
 import com.vazhehchin.game.update.UpdateCheckResult
 import com.vazhehchin.game.update.UpdateDownloadState
@@ -86,6 +91,8 @@ private fun VazhehChinMainContent(
 ) {
     val navController = rememberNavController()
     val reducedAnim = uiState.save.settings.reducedAnimations
+    var showWisdomScroll by remember { mutableStateOf(false) }
+    var showWisdomScroll by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
@@ -104,6 +111,17 @@ private fun VazhehChinMainContent(
                         navController.navigate(VazhehRoutes.PLAY)
                     },
                     onOpenSettings = { navController.navigate(VazhehRoutes.SETTINGS) },
+                    onOpenMap = { navController.navigate(VazhehRoutes.MAP) },
+                    onOpenDaily = { navController.navigate(VazhehRoutes.DAILY) },
+                    onOpenMissions = { navController.navigate(VazhehRoutes.MISSIONS) },
+                    onOpenAchievements = { navController.navigate(VazhehRoutes.ACHIEVEMENTS) },
+                    onOpenShop = { navController.navigate(VazhehRoutes.SHOP) },
+                    onOpenProfile = { navController.navigate(VazhehRoutes.PROFILE) },
+                    onToggleMusicQuick = viewModel::toggleMusicQuick,
+                    onOpenWisdomScroll = {
+                        viewModel.playScrollOpenSound()
+                        showWisdomScroll = true
+                    },
                     onOpenActiveHolidayGift = {
                         if (uiState.canClaimActiveEventGift) {
                             viewModel.claimActiveEventGift()
@@ -156,6 +174,7 @@ private fun VazhehChinMainContent(
                     onWheelStop = viewModel::onWheelStop,
                     onClaimWheelPrize = viewModel::claimWheelPrize,
                     onRefreshWheelClock = viewModel::refreshWheelClock,
+                    onPlayScrollSound = viewModel::playScrollOpenSound,
                 )
             }
 
@@ -399,6 +418,15 @@ private fun VazhehChinMainContent(
                     }
                 }
             }
+        }
+
+        // Signature Surprise Feature: «فانوس حکمت و شعر» Classical Persian Wisdom Scroll
+        if (showWisdomScroll) {
+            WisdomScrollDialog(
+                reducedAnim = reducedAnim,
+                onDrawNew = viewModel::playScrollOpenSound,
+                onDismiss = { showWisdomScroll = false },
+            )
         }
     }
 }
